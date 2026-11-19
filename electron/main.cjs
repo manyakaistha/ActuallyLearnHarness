@@ -43,7 +43,17 @@ const path = require("node:path");
 // renderer owns the number; this is the IPC widen target).
 const SIDEBAR_AUTOCLOSE = 928;
 
-const PRODUCT_NAME = "LearnHarness";
+// A separately named build (packaged package.json "productName", set via
+// electron-builder extraMetadata) gets its own userData and single-instance
+// lock, so it can sit beside the official app. Default stays "LearnHarness".
+const PRODUCT_NAME = (() => {
+	try {
+		const name = require("../package.json").productName;
+		return typeof name === "string" && name.trim() ? name.trim() : "LearnHarness";
+	} catch {
+		return "LearnHarness";
+	}
+})();
 
 // APP NAME → userData (owner, 2026-10-10): the Application Support dir is
 // exactly "LearnHarness" in dev AND packaged. Packaged Electron would
