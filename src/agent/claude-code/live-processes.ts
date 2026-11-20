@@ -1,3 +1,5 @@
+import { onDataDirChange } from "../../../config.ts";
+
 export type LiveProcess = { readonly owner: symbol; readonly sessionId: string | undefined; toolCallIds: string[]; kill(): void };
 
 // Tools usually call back within seconds, but a question tool holds its call until the learner
@@ -8,8 +10,9 @@ export const LIVE_PROCESS_IDLE_TIMEOUT_MS = 10 * 60_000;
 /** Test seam (runner.ts's pdfModelOverride idiom). */
 export const liveProcessIdleTimeoutMs = { current: LIVE_PROCESS_IDLE_TIMEOUT_MS };
 
-// Each live process mapped to the timer that kills it if pi never calls back.
-const liveProcesses = new Map<LiveProcess, NodeJS.Timeout>();
+// Shared across route chunks: each live process mapped to the timer that kills it if pi never calls back.
+const globals = globalThis as typeof globalThis & { __lhLiveProcesses?: Map<LiveProcess, NodeJS.Timeout> };
+const liveProcesses = (globals.__lhLiveProcesses ??= new Map<LiveProcess, NodeJS.Timeout>());
 
 export function addLiveProcess(process: LiveProcess): void {
 	removeLiveProcess(process);
@@ -41,3 +44,19 @@ export function removeLiveProcess(process: LiveProcess): void {
 	clearTimeout(liveProcesses.get(process));
 	liveProcesses.delete(process);
 }
+
+/** Tear down all held CLI processes (e.g. when the active data directory changes). */
+export function killAllLiveProcesses(): void {
+	for (const proc of [...liveProcesses.keys()]) {
+		removeLiveProcess(proc);
+		try {
+			proc.kill();
+		} catch {
+			/* best-effort teardown */
+		}
+	}
+}
+
+onDataDirChange(() => {
+	killAllLiveProcesses();
+});

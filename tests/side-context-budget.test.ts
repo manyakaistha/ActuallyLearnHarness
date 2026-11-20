@@ -4,6 +4,8 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideContextWindow } from "../src/server/side-context-budget.ts";
+import { ANTIGRAVITY_PROVIDER } from "../src/core/contracts/antigravity.ts";
+import { ANTIGRAVITY_API } from "../src/agent/antigravity/provider.ts";
 
 const selected = { provider: "claude-code", id: "opus" };
 const stamp = { provider: "claude-code", api: "claude-code-cli", model: "opus" };
@@ -49,4 +51,14 @@ describe("side admission's genuine CLI window", () => {
 			assert.equal(resolve([report, { ...local, ...patch } as LhMessage]), undefined);
 		});
 	}
+	it("treats Antigravity CLI sessions the same as Claude Code for reported windows and Retry recovery", () => {
+		const agySelected = { provider: ANTIGRAVITY_PROVIDER, id: "gemini-3-pro" };
+		const agyStamp = { provider: ANTIGRAVITY_PROVIDER, api: ANTIGRAVITY_API, model: "gemini-3-pro" };
+		const agyReport: LhMessage = { ...fauxAssistantMessage("Explanation"), ...agyStamp, id: "agy-reported", cliContextWindow: 1_048_576 };
+		const agyLocal: LhMessage = { ...fauxAssistantMessage("", { stopReason: "error", errorMessage: SIDE_CONTEXT_BUDGET_ERROR }), ...agyStamp, id: "agy-local" };
+		assert.equal(sideContextWindow([], agySelected, 200_000, false), undefined);
+		assert.equal(sideContextWindow([agyReport], agySelected, 200_000, false), 1_048_576);
+		assert.equal(sideContextWindow([agyReport, agyLocal], agySelected, 200_000, true), 1_048_576);
+		assert.equal(sideContextWindow([agyReport, agyLocal], agySelected, 200_000, false), undefined);
+	});
 });

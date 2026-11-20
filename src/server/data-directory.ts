@@ -22,6 +22,8 @@ import { hasRunningCompactions } from "./compaction.ts";
 import { pluginWorkerActivities } from "./plugin-worker-activity.ts";
 import { hasRunningTurns } from "./turn-liveness.ts";
 import { anyCourseScanning } from "./course-sources.ts";
+import { rebaseManagedCoursePaths } from "./courses.ts";
+import { refreshWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
 
 export class DataDirectoryInputError extends Error {}
 export { DataDirectoryBusyError };
@@ -123,6 +125,11 @@ function assertNotBusy(): void {
 }
 
 function broadcastDataDirSwitch(): void {
+	try {
+		refreshWorkerRequestAdmission();
+	} catch (err) {
+		console.error("[data-directory] failed to refresh worker request admission:", err);
+	}
 	emit("courses-changed", {});
 	emit("chats-changed", {});
 	emit("sources-changed", {});
@@ -168,6 +175,7 @@ export async function mutateDataDirectory(raw: unknown, home: string = os.homedi
 	if (DATA_DIR_FIXED) throw new DataDirectoryInputError("LH_DATA_DIR fixes the data folder for this session. Relaunch with a location pointer to change it in Settings.");
 	const release = beginDataMigration();
 	let changed = false;
+	let rebaseCopy: { previousDir: string; targetDir: string } | null = null;
 	try {
 		assertNotBusy();
 		const state = getDataLocationState();
@@ -262,6 +270,7 @@ export async function mutateDataDirectory(raw: unknown, home: string = os.homedi
 			throw new DataLocationRecoveryError(message);
 		}
 		changed = true;
+		if (copy) rebaseCopy = { previousDir, targetDir };
 		const cleanupFailures = durabilityWarning ? [durabilityWarning] : deleteOld && staged
 			? process.platform === "win32"
 				? ["Old data was kept because directory durability cannot be verified on Windows."]
@@ -273,6 +282,15 @@ export async function mutateDataDirectory(raw: unknown, home: string = os.homedi
 		return { ...getDataDirectoryStatus(), cleanupFailures };
 	} finally {
 		release();
-		if (changed) broadcastDataDirSwitch();
+		if (changed) {
+			if (rebaseCopy) {
+				try {
+					rebaseManagedCoursePaths(rebaseCopy.previousDir, rebaseCopy.targetDir);
+				} catch (err) {
+					console.error("[data-directory] failed to rebase managed course paths:", err);
+				}
+			}
+			broadcastDataDirSwitch();
+		}
 	}
 }

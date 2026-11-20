@@ -352,6 +352,80 @@ describe("GET / POST /api/settings/data-dir & live store relocation", () => {
 		assert.equal(fs.existsSync(configFile), false);
 	});
 
+	it("rebases managed course-files paths in courses.json when copying data to a new folder", async () => {
+		const externalCourseDir = path.join(scratchRoot, "user-external-course-folder");
+		fs.mkdirSync(externalCourseDir, { recursive: true });
+		const chat = stores.chatStore.createChat("Course Chat");
+		const courseId = "crs_rebase_test";
+		const oldManagedDir = path.join(defaultDataDir, "course-files", courseId);
+		fs.mkdirSync(oldManagedDir, { recursive: true });
+		const oldManagedFile = path.join(oldManagedDir, "notes.md");
+		fs.writeFileSync(oldManagedFile, "# Managed Notes\n");
+		const oldManagedReal = fs.realpathSync.native(oldManagedFile);
+
+		stores.courseStore.write({
+			version: 1,
+			courses: [
+				{
+					id: courseId,
+					name: "Physics",
+					folders: [
+						{ id: "cfld_managed", path: oldManagedDir, addedAt: "2026-11-20T00:00:00.000Z", managed: true },
+						{ id: "cfld_external", path: externalCourseDir, addedAt: "2026-11-20T00:00:00.000Z" },
+					],
+					includes: [],
+					createdAt: "2026-11-20T00:00:00.000Z",
+				},
+			],
+			membership: { [chat.id]: courseId, src_managed_1: courseId },
+			folderFiles: {
+				[oldManagedFile]: {
+					courseId,
+					folderId: "cfld_managed",
+					sourceId: "src_managed_1",
+					sha256: "abc123",
+					extractedAt: "2026-11-20T00:00:00.000Z",
+				},
+			},
+			sessionFiles: {
+				[chat.id]: [oldManagedReal],
+			},
+		});
+
+		const relocated = path.join(scratchRoot, "ext-rebased-courses");
+		const moveRes = await postDataDirRoute(
+			new Request("http://localhost/api/settings/data-dir", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action: "change",
+					path: relocated,
+					copyMode: "copy",
+					deleteOld: true,
+					expectedSource: getDataDirectoryStatus().copySource,
+				}),
+			}),
+		);
+		assert.equal(moveRes.status, 200);
+		const moveBody = (await moveRes.json()) as { currentDir: string; cleanupFailures: string[] };
+		assert.deepEqual(moveBody.cleanupFailures, []);
+
+		const newManagedDir = path.join(moveBody.currentDir, "course-files", courseId);
+		const newManagedFile = path.join(newManagedDir, "notes.md");
+		assert.equal(fs.existsSync(newManagedFile), true);
+		assert.equal(fs.existsSync(oldManagedFile), false);
+
+		const rebased = stores.courseStore.read();
+		const course = rebased.courses.find((c) => c.id === courseId);
+		assert.ok(course);
+		assert.equal(course.folders.find((f) => f.id === "cfld_managed")?.path, newManagedDir);
+		assert.equal(course.folders.find((f) => f.id === "cfld_external")?.path, externalCourseDir);
+		assert.equal(Object.hasOwn(rebased.folderFiles, oldManagedFile), false);
+		assert.equal(rebased.folderFiles[newManagedFile]?.sourceId, "src_managed_1");
+		assert.equal(rebased.folderFiles[newManagedFile]?.sha256, "abc123");
+		assert.deepEqual(rebased.sessionFiles[chat.id], [fs.realpathSync.native(newManagedFile)]);
+	});
+
 	it("validates paths strictly and refuses with 409 while a turn is running", async () => {
 		for (const badPayload of [
 			{ action: "change", path: "relative/folder", copyMode: "copy" },

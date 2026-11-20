@@ -545,6 +545,81 @@ export function removeSourcesFromCourses(sourceIds: ReadonlySet<string>): void {
 	if (changed) stores.courseStore.write(next);
 }
 
+/** Rewrite managed `course-files/` paths in `courses.json` after copying data
+ * to a new data directory so folders, extraction cache, and session grants
+ * follow the moved copies instead of pointing at the old data folder. */
+function rebaseCourseFilesPath(rawPath: string, oldRoots: readonly string[], newRoot: string): string | null {
+	const resolved = path.resolve(rawPath);
+	for (const oldRoot of oldRoots) {
+		if (resolved === oldRoot) return newRoot;
+		if (isWithin(resolved, oldRoot)) {
+			return path.join(/* turbopackIgnore: true */ newRoot, path.relative(oldRoot, resolved));
+		}
+	}
+	return null;
+}
+
+export function rebaseManagedCoursePaths(previousDir: string, targetDir: string): void {
+	const oldLexical = path.resolve(previousDir, "course-files");
+	const oldCanonical = path.join(/* turbopackIgnore: true */ canonicalFolderPath(previousDir), "course-files");
+	const oldRoots = oldCanonical === oldLexical ? [oldLexical] : [oldLexical, oldCanonical];
+	const newLexical = path.resolve(targetDir, "course-files");
+	const newCanonical = path.join(/* turbopackIgnore: true */ canonicalFolderPath(targetDir), "course-files");
+	if (oldRoots.includes(newLexical) && oldRoots.includes(newCanonical)) return;
+
+	const state = stores.courseStore.read();
+	let changed = false;
+
+	const courses = state.courses.map((course) => {
+		let folderChanged = false;
+		const folders = course.folders.map((folder) => {
+			if (!folder.managed) return folder;
+			const rebased = rebaseCourseFilesPath(folder.path, oldRoots, newLexical);
+			if (!rebased || rebased === folder.path) return folder;
+			folderChanged = true;
+			changed = true;
+			return { ...folder, path: rebased };
+		});
+		return folderChanged ? { ...course, folders } : course;
+	});
+
+	const folderFiles: CourseState["folderFiles"] = {};
+	for (const [filePath, rec] of Object.entries(state.folderFiles)) {
+		const rebased = rebaseCourseFilesPath(filePath, oldRoots, newLexical);
+		if (rebased && rebased !== filePath) {
+			folderFiles[rebased] = rec;
+			changed = true;
+		} else {
+			folderFiles[filePath] = rec;
+		}
+	}
+
+	const sessionFiles: CourseState["sessionFiles"] = {};
+	for (const [chatId, paths] of Object.entries(state.sessionFiles)) {
+		let listChanged = false;
+		const nextPaths = paths.map((filePath) => {
+			const rebased = rebaseCourseFilesPath(filePath, oldRoots, newCanonical);
+			if (!rebased || rebased === filePath) return filePath;
+			listChanged = true;
+			changed = true;
+			try {
+				return fs.realpathSync.native(/* turbopackIgnore: true */ rebased);
+			} catch {
+				return rebased;
+			}
+		});
+		sessionFiles[chatId] = listChanged ? [...new Set(nextPaths)] : paths;
+	}
+
+	if (!changed) return;
+	stores.courseStore.write({
+		...state,
+		courses,
+		folderFiles,
+		sessionFiles,
+	});
+}
+
 /** Bound actual JSON bytes as well as declared size; share readBoundedJsonBody. */
 export function readCourseRequest(request: Request): Promise<unknown> {
 	return readBoundedJsonBody(request, {

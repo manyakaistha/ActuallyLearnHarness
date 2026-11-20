@@ -8,6 +8,7 @@ import { NotesImportError } from "../agent/subagents/extraction.ts";
 import type { CourseFileStatus, CourseFolder, CourseState } from "../core/contracts/courses.ts";
 import { emit } from "../core/events.ts";
 import { onDataDirChange } from "../../config.ts";
+import { beginDataActivity, dataMigrationInProgress } from "../store/data-write-gate.ts";
 import { placeImportedSource } from "../core/source-organization.ts";
 import { isWithin } from "../agent/tools/file-access.ts";
 import { protectedSourceChecker } from "../agent/tools/fs-shared.ts";
@@ -461,7 +462,7 @@ async function runCourseScan(courseId: string, initialFolders: CourseFolder[] = 
 		} catch (emitErr) {
 			console.error(`[course-sources] failed to emit courses-changed for ${courseId}:`, emitErr);
 		}
-		if (rt.pendingScans.delete(courseId)) {
+		if (rt.pendingScans.delete(courseId) && !dataMigrationInProgress()) {
 			try {
 				startCourseScan(courseId);
 			} catch (rescanErr) {
@@ -476,21 +477,32 @@ async function runCourseScan(courseId: string, initialFolders: CourseFolder[] = 
 export function startCourseScan(courseId: string): void {
 	const rt = runtime();
 	if (rt.activeScans.has(courseId)) { rt.pendingScans.add(courseId); return; }
-	const state = stores.courseStore.read();
-	const course = state.courses.find((c) => c.id === courseId);
-	if (!course) return;
-	if (course.folders.length === 0) {
-		if (rt.statuses.has(courseId)) {
-			rt.statuses.delete(courseId);
-			emit("courses-changed", {});
+	const releaseActivity = beginDataActivity();
+	let started = false;
+	try {
+		const state = stores.courseStore.read();
+		const course = state.courses.find((c) => c.id === courseId);
+		if (!course) return;
+		if (course.folders.length === 0) {
+			if (rt.statuses.has(courseId)) {
+				rt.statuses.delete(courseId);
+				emit("courses-changed", {});
+			}
+			return;
 		}
-		return;
+		const pass = runCourseScan(courseId, course.folders)
+			.catch((err) => {
+				console.error(`[course-sources] unexpected scan error for ${courseId}:`, err);
+			})
+			.finally(() => {
+				releaseActivity();
+			});
+		rt.activeScans.set(courseId, pass);
+		started = true;
+		emit("courses-changed", {});
+	} finally {
+		if (!started) releaseActivity();
 	}
-	const pass = runCourseScan(courseId, course.folders).catch((err) => {
-		console.error(`[course-sources] unexpected scan error for ${courseId}:`, err);
-	});
-	rt.activeScans.set(courseId, pass);
-	emit("courses-changed", {});
 }
 
 /** Drop cached status for a deleted course, or for deleted sources. */
