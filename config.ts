@@ -337,3 +337,12 @@ export function onDataDirChange(listener: (root: string) => void): () => void {
 }
 
 configureDataWriteAccess({ verify: assertDataStoreWritable, mkdir: mkdirDataDirectory });
+
+/**
+ * Antigravity (Google's `agy` CLI): the managed runtime versions, each
+ * account's private agy profile (including its OAuth token file) and the
+ * cached account catalogs. MACHINE-LOCAL like AUTH_FILE (owner decision,
+ * 2026-11-21): it lives under the default data root and never moves with a
+ * relocated learning-data folder, so logins never land on external drives.
+ */
+export const ANTIGRAVITY_DIR = path.join(/* turbopackIgnore: true */ DEFAULT_DATA_ROOT, "antigravity");

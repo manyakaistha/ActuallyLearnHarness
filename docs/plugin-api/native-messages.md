@@ -101,6 +101,7 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
     cliContextWindow?: number;
     lhQuestions?: PluginQuestionOccurrenceMap;
     lhQuestionOccurrence?: PluginQuestionOccurrence;
+    lhNotice?: string;
 };
 ```
 
@@ -112,6 +113,7 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 - [cliContextWindow](#lhmessage-clicontextwindow)
 - [lhQuestions](#lhmessage-lhquestions)
 - [lhQuestionOccurrence](#lhmessage-lhquestionoccurrence)
+- [lhNotice](#lhmessage-lhnotice)
 
 ### LhMessage id
 
@@ -142,4 +144,13 @@ Exact binding for genuine plugin-question results (details stays public envelope
 
 ```ts
 lhQuestionOccurrence?: PluginQuestionOccurrence;
+```
+
+### LhMessage lhNotice
+
+App-only notice shown above an assistant reply (e.g. "Paid reached its
+Antigravity quota, resets 15:42; switched to Student"). Never model input.
+
+```ts
+lhNotice?: string;
 ```
