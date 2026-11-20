@@ -31,7 +31,7 @@ describe("LH_DATA_DIR seam", () => {
 	});
 
 	it("uses the location pointer with LH_DATA_DIR set and the declared default when the pointer is removed", (t) => {
-		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-seam-pointer-"));
+		const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "lh-seam-pointer-"))); // canonical on macOS (/var → /private/var)
 		t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 		const custom = path.join(root, "custom");
 		const fallback = path.join(root, "default");
