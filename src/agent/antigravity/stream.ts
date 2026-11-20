@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -36,7 +36,19 @@ import {
 	type AntigravityLaunchSpec,
 	type SpawnAcp,
 } from "./acp-client.ts";
-import { acquireAntigravityBinary, antigravityCatalog, antigravityLaunchSpec, reportAntigravitySignedOut } from "./runtime-source.ts";
+import {
+	acquireAntigravityBinary,
+	antigravityCatalog,
+	antigravityLaunchSpec,
+	registerAntigravityProcess,
+	reportAntigravityQuotaError,
+	reportAntigravitySignedOut,
+	resolveAntigravityLaunch,
+	trackAntigravityTempDir,
+	type AntigravityFailoverInput,
+	type AntigravityFailoverResult,
+	type AntigravityLaunchInfo,
+} from "./runtime-source.ts";
 
 export const ANTIGRAVITY_UNAVAILABLE = "Antigravity is unavailable. Enable it, install its runtime and sign in under Settings → Providers → Antigravity.";
 export const ANTIGRAVITY_NOT_SIGNED_IN = "Antigravity is not signed in. Sign in under Settings → Providers → Antigravity.";
@@ -54,6 +66,9 @@ const AGY_INJECTED_ARGUMENTS = ["toolSummary", "explanation", "toolAction", "wai
 
 /** Gather parallel calls into one batch before handing them to Pi. */
 const ADMISSION_SETTLE_MS = 100;
+
+const QUOTA_ERROR_RE = /RESOURCE_EXHAUSTED|Individual quota reached|QUOTA_EXHAUSTED/i;
+const DEFAULT_QUOTA_PAUSE_MS = 60 * 60_000;
 
 const STOP_REASONS: Record<string, Extract<StopReason, "stop" | "length" | "aborted" | "error">> = {
 	end_turn: "stop",
@@ -82,6 +97,35 @@ export function toAcpPrompt(blocks: ClaudeContentBlock[]): AcpContentBlock[] {
 		: { type: "image", data: block.source.data, mimeType: block.source.media_type });
 }
 
+export function quotaErrorText(error: unknown): string | null {
+	if (error instanceof AcpRequestError) {
+		const parts = [error.message];
+		if (error.data !== undefined) {
+			parts.push(typeof error.data === "string" ? error.data : JSON.stringify(error.data));
+		}
+		const joined = parts.join(" ");
+		return QUOTA_ERROR_RE.test(joined) ? joined : null;
+	}
+	if (typeof error === "string") return QUOTA_ERROR_RE.test(error) ? error : null;
+	if (error instanceof Error) return QUOTA_ERROR_RE.test(error.message) ? error.message : null;
+	return null;
+}
+
+export function parseQuotaResetMs(text: string): number {
+	const match = /Resets in\s+(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?/i.exec(text);
+	if (!match) return DEFAULT_QUOTA_PAUSE_MS;
+	const hours = match[1] ? Number(match[1]) : 0;
+	const minutes = match[2] ? Number(match[2]) : 0;
+	const seconds = match[3] ? Number(match[3]) : 0;
+	const totalMs = ((hours * 60 + minutes) * 60 + seconds) * 1000;
+	return totalMs > 0 ? totalMs : DEFAULT_QUOTA_PAUSE_MS;
+}
+
+export function formatResetTime(epochMs: number): string {
+	const d = new Date(epochMs);
+	return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
 type PromptUsage = { inputTokens?: number; outputTokens?: number; cachedReadTokens?: number; cachedWriteTokens?: number; thoughtTokens?: number };
 
 type BufferedEvent =
@@ -90,7 +134,9 @@ type BufferedEvent =
 	| { type: "result"; stopReason: string; usage?: PromptUsage }
 	| { type: "error"; message: string };
 
-function createOutput(model: Model<Api>): AssistantMessage & Pick<LhMessage, "cliContextWindow"> {
+type OutputMessage = AssistantMessage & Pick<LhMessage, "cliContextWindow" | "lhNotice">;
+
+function createOutput(model: Model<Api>, notice?: string): OutputMessage {
 	return {
 		role: "assistant",
 		content: [],
@@ -100,23 +146,31 @@ function createOutput(model: Model<Api>): AssistantMessage & Pick<LhMessage, "cl
 		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 		stopReason: "pending",
 		timestamp: Date.now(),
+		...(notice ? { lhNotice: notice } : {}),
 	};
 }
 
 class AntigravityTurn {
-	private readonly output: AssistantMessage & Pick<LhMessage, "cliContextWindow">;
+	private readonly output: OutputMessage;
 	private open: { type: "text" | "thinking"; index: number } | null = null;
 	private started = false;
 	finished = false;
 
-	constructor(private readonly stream: AssistantMessageEventStream, model: Model<Api>) {
-		this.output = createOutput(model);
+	constructor(private readonly stream: AssistantMessageEventStream, model: Model<Api>, notice?: string) {
+		this.output = createOutput(model, notice);
 	}
+
+	get hasEmittedOutput(): boolean { return this.started || this.output.content.length > 0; }
 
 	getMessage(): AssistantMessage { return this.output; }
 
 	setContextWindow(tokens: number | undefined): void {
 		if (!this.finished && tokens !== undefined) this.output.cliContextWindow = tokens;
+	}
+
+	/** Abandon an unstarted attempt silently when failing over to another account. */
+	discard(): void {
+		this.finished = true;
 	}
 
 	delta(type: "text" | "thinking", text: string): void {
@@ -238,15 +292,19 @@ function stripInjected(intent: JsonObject, actual: JsonObject): JsonObject {
 
 function isAuthError(error: unknown): boolean {
 	if (!(error instanceof AcpRequestError)) return false;
-	return error.code === -32000 || /auth|sign.?in|log.?in|credential/i.test(error.message);
+	return error.code === -32000 || error.code === 401
+		|| (error.code === -32603 && error.message.startsWith("No browser is available here"))
+		|| /auth|sign.?in|log.?in|credential|no browser is available|not logged in|unauthorized|unauthenticated/i.test(error.message);
 }
 
-function errorMessage(error: unknown): string {
-	if (isAuthError(error)) { reportAntigravitySignedOut(); return ANTIGRAVITY_NOT_SIGNED_IN; }
+function errorMessage(error: unknown, accountId: string): string {
+	if (isAuthError(error)) { reportAntigravitySignedOut(accountId); return ANTIGRAVITY_NOT_SIGNED_IN; }
 	if (error instanceof AcpRequestError) return `Antigravity: ${error.message}`;
 	if (error instanceof AcpClosedError) return `Antigravity stopped: ${error.message}`;
 	return START_FAILED_MESSAGE;
 }
+
+type QuotaRetryHandler = (quotaText: string, context: TranscriptContext, options: SimpleStreamOptions | undefined) => void;
 
 class AntigravityProcess implements LiveProcess {
 	toolCallIds: string[] = [];
@@ -255,25 +313,39 @@ class AntigravityProcess implements LiveProcess {
 	private buffered: BufferedEvent[] = [];
 	private stopping = false;
 	private cleaned = false;
+	private handedOffForFailover = false;
 	private settleTimer: NodeJS.Timeout | undefined;
 	private signal: AbortSignal | undefined;
 	private acpSessionId: string | undefined;
 	private contextWindow: number | undefined;
 	/** Context after agy's latest model call (`usage_update.used`). */
 	private contextUsed: number | undefined;
+	private readonly unregisterProcess: () => void;
+	private resolveClosed!: () => void;
+	private readonly closedPromise = new Promise<void>((resolve) => { this.resolveClosed = resolve; });
 	bridge!: ToolBridge;
 
 	constructor(
 		private readonly connection: AcpConnection,
 		private readonly cwd: string,
+		private readonly tempDir: string,
+		private readonly untrackTempDir: () => void,
 		private readonly release: () => void,
 		private turn: AntigravityTurn,
 		private readonly tools: Tool[],
 		readonly owner: symbol,
 		readonly sessionId: string | undefined,
+		private readonly accountId: string,
 		private readonly configuration: unknown,
 		private conversation: unknown[],
+		private currentContext: TranscriptContext,
+		private currentOptions: SimpleStreamOptions | undefined,
+		private onQuotaRetry: QuotaRetryHandler | undefined,
 	) {
+		this.unregisterProcess = registerAntigravityProcess(accountId, async () => {
+			this.kill();
+			await Promise.race([this.closedPromise, new Promise<void>((resolve) => setTimeout(resolve, 3_000).unref())]);
+		});
 		connection.onRequest("session/request_permission", (params) => this.permission(params));
 		connection.onNotification((method, params) => { if (method === "session/update") this.update(params); });
 		connection.onClose((reason) => this.handleClose(reason));
@@ -305,6 +377,31 @@ class AntigravityProcess implements LiveProcess {
 		this.event({ type: "error", message });
 	}
 
+	handleRunError(error: unknown): void {
+		if (this.stopping || this.turn.finished) return;
+		if (this.currentOptions?.signal?.aborted) {
+			this.turn.fail(ABORT_MESSAGE, "aborted");
+			this.kill();
+			return;
+		}
+		const quota = quotaErrorText(error);
+		if (quota !== null && !this.turn.hasEmittedOutput && this.onQuotaRetry) {
+			this.triggerFailover(quota);
+			return;
+		}
+		this.fail(errorMessage(error, this.accountId));
+	}
+
+	private triggerFailover(quotaText: string): void {
+		const retry = this.onQuotaRetry;
+		if (!retry || this.handedOffForFailover) return;
+		this.handedOffForFailover = true;
+		this.onQuotaRetry = undefined;
+		this.turn.discard();
+		this.kill();
+		retry(quotaText, this.currentContext, this.currentOptions);
+	}
+
 	canContinue(owner: symbol, sessionId: string | undefined, configuration: unknown, messages: Message[], results: ToolResultMessage[]): boolean {
 		const conversation = conversationForReuse(messages);
 		return !this.stopping && owner === this.owner && !!sessionId && sessionId === this.sessionId
@@ -316,15 +413,24 @@ class AntigravityProcess implements LiveProcess {
 			&& this.admitted.every((call) => results.some((result) => result.toolCallId === call.id && result.toolName === call.name));
 	}
 
-	continueTurn(turn: AntigravityTurn, messages: Message[], results: ToolResultMessage[], signal: AbortSignal | undefined): void {
+	continueTurn(
+		turn: AntigravityTurn,
+		context: TranscriptContext,
+		results: ToolResultMessage[],
+		options: SimpleStreamOptions | undefined,
+		onQuotaRetry: QuotaRetryHandler | undefined,
+	): void {
 		removeLiveProcess(this);
 		const admitted = this.admitted;
 		this.admitted = [];
 		this.toolCallIds = [];
-		this.conversation = structuredClone(conversationForReuse(messages));
+		this.conversation = structuredClone(conversationForReuse(context.messages));
+		this.currentContext = context;
+		this.currentOptions = options;
+		this.onQuotaRetry = onQuotaRetry;
 		this.turn = turn;
 		this.turn.setContextWindow(this.contextWindow);
-		this.setSignal(signal);
+		this.setSignal(options?.signal);
 		if (this.stopping) return;
 		const buffered = this.buffered;
 		this.buffered = [];
@@ -434,10 +540,16 @@ class AntigravityProcess implements LiveProcess {
 				}
 				this.kill();
 				return;
-			case "error":
+			case "error": {
+				const quota = quotaErrorText(event.message);
+				if (quota !== null && !this.turn.hasEmittedOutput && this.onQuotaRetry) {
+					this.triggerFailover(quota);
+					return;
+				}
 				this.turn.fail(event.message, "error");
 				this.kill();
 				return;
+			}
 		}
 	}
 
@@ -460,34 +572,52 @@ class AntigravityProcess implements LiveProcess {
 		this.signal?.removeEventListener("abort", this.abort);
 		const stderr = this.connection.stderr.trim();
 		if (stderr) console.error("agy stderr:", stderr.slice(-4_096));
-		this.turn.fail(`Antigravity stopped: ${reason}`, "error");
+		if (!this.handedOffForFailover) {
+			this.turn.fail(`Antigravity stopped: ${reason}`, "error");
+		}
 		void this.cleanup();
 	}
 
 	private async cleanup(): Promise<void> {
 		if (this.cleaned) return;
 		this.cleaned = true;
+		this.unregisterProcess();
 		this.release();
-		await Promise.all([this.bridge?.close(), rm(this.cwd, { recursive: true, force: true })]).catch((error: unknown) => {
+		await Promise.all([
+			this.bridge?.close(),
+			rm(this.cwd, { recursive: true, force: true }),
+			rm(this.tempDir, { recursive: true, force: true }),
+		]).catch((error: unknown) => {
 			console.error("Antigravity cleanup failed:", error);
+		}).finally(() => {
+			this.untrackTempDir();
+			this.resolveClosed();
 		});
 	}
 }
 
-function continueLiveProcess(turn: AntigravityTurn, owner: symbol, sessionId: string | undefined, configuration: unknown, messages: Message[], signal: AbortSignal | undefined): boolean {
+function continueLiveProcess(
+	turn: AntigravityTurn,
+	owner: symbol,
+	configuration: unknown,
+	context: TranscriptContext,
+	options: SimpleStreamOptions | undefined,
+	onQuotaRetry: QuotaRetryHandler | undefined,
+): boolean {
+	const messages = context.messages;
 	const assistantIndex = messages.findLastIndex((message) => message.role === "assistant");
 	const assistant = messages[assistantIndex];
 	if (assistant?.role !== "assistant") return false;
 	const ids = assistant.content.flatMap((block) => block.type === "toolCall" ? [block.id] : []);
-	const process = getLiveProcess(ids, owner, sessionId);
+	const process = getLiveProcess(ids, owner, options?.sessionId);
 	if (!(process instanceof AntigravityProcess)) return false;
 	const trailing = messages.slice(assistantIndex + 1);
 	const results = trailing.filter((message) => message.role === "toolResult");
-	if (trailing.length !== results.length || !process.canContinue(owner, sessionId, configuration, messages, results)) {
+	if (trailing.length !== results.length || !process.canContinue(owner, options?.sessionId, configuration, messages, results)) {
 		process.kill();
 		return false;
 	}
-	process.continueTurn(turn, messages, results, signal);
+	process.continueTurn(turn, context, results, options, onQuotaRetry);
 	return true;
 }
 
@@ -500,20 +630,44 @@ async function startProcess(
 	options: SimpleStreamOptions | undefined,
 	owner: symbol,
 	configuration: unknown,
+	onQuotaRetry: QuotaRetryHandler | undefined,
 ): Promise<void> {
 	if (options?.signal?.aborted) { turn.fail(ABORT_MESSAGE, "aborted"); return; }
 	const input = toClaudeInput(context.messages);
 	const cwd = await mkdtemp(join(tmpdir(), "antigravity-cwd-"));
+	await mkdir(spec.tempRoot, { recursive: true, mode: 0o700 });
+	const tempDir = await mkdtemp(join(spec.tempRoot, "run-"));
+	const untrackTempDir = trackAntigravityTempDir(tempDir);
 	const release = acquireAntigravityBinary(spec.binary);
 	let started: Awaited<ReturnType<typeof startAcp>>;
 	try {
-		started = await startAcp(spec, cwd, spawnAcp);
+		started = await startAcp(spec, cwd, tempDir, spawnAcp);
 	} catch (error) {
 		release();
-		await rm(cwd, { recursive: true, force: true });
+		await Promise.all([
+			rm(cwd, { recursive: true, force: true }),
+			rm(tempDir, { recursive: true, force: true }),
+		]).catch(() => undefined);
+		untrackTempDir();
 		throw error;
 	}
-	const process = new AntigravityProcess(started.connection, cwd, release, turn, input.tools, owner, options?.sessionId, configuration, structuredClone(conversationForReuse(context.messages)));
+	const process = new AntigravityProcess(
+		started.connection,
+		cwd,
+		tempDir,
+		untrackTempDir,
+		release,
+		turn,
+		input.tools,
+		owner,
+		options?.sessionId,
+		spec.accountId,
+		configuration,
+		structuredClone(conversationForReuse(context.messages)),
+		context,
+		options,
+		onQuotaRetry,
+	);
 	try {
 		process.bridge = await createToolBridge(input.tools, {
 			onCall: () => process.scheduleAdmission(),
@@ -531,28 +685,101 @@ async function startProcess(
 	}
 	process.run(modelId, input.systemPrompt, toAcpPrompt(input.userContent), options?.signal).catch((error: unknown) => {
 		if (!(error instanceof AcpRequestError)) console.error("Antigravity turn failed:", error);
-		process.fail(options?.signal?.aborted ? ABORT_MESSAGE : errorMessage(error));
+		process.handleRunError(error);
 	});
 }
 
 export function createAntigravityStreamFunction(
 	resolveSpec: () => AntigravityLaunchSpec | null = antigravityLaunchSpec,
 	spawnAcp?: SpawnAcp,
+	onQuotaError: (input: AntigravityFailoverInput) => AntigravityFailoverResult | null = reportAntigravityQuotaError,
 ): StreamFunction<Api, SimpleStreamOptions> {
 	const owner = Symbol("antigravity stream owner");
 	return (model, context, options) => {
 		const stream = createAssistantMessageEventStream();
+		let info: AntigravityLaunchInfo;
+		if (resolveSpec === antigravityLaunchSpec) {
+			const launch = resolveAntigravityLaunch();
+			if (launch) {
+				if (!launch.ok) {
+					new AntigravityTurn(stream, model).fail(launch.message, "error");
+					return stream;
+				}
+				info = launch.info;
+			} else {
+				const spec = resolveSpec();
+				if (!spec) {
+					new AntigravityTurn(stream, model).fail(ANTIGRAVITY_UNAVAILABLE, "error");
+					return stream;
+				}
+				info = { spec, accountName: spec.accountId, catalog: antigravityCatalog() };
+			}
+		} else {
+			const spec = resolveSpec();
+			if (!spec) {
+				new AntigravityTurn(stream, model).fail(ANTIGRAVITY_UNAVAILABLE, "error");
+				return stream;
+			}
+			info = { spec, accountName: spec.accountId, catalog: antigravityCatalog() };
+		}
+
+		const catalogModel = info.catalog.models.find((candidate) => candidate.id === model.id);
+		if (!catalogModel) {
+			new AntigravityTurn(stream, model).fail(`Model ${model.id} isn't available on Antigravity account ${info.accountName}.`, "error");
+			return stream;
+		}
+		const modelId = variantModelId(catalogModel, options?.reasoning);
+		// A new runtime/profile/account must not continue a child launched with the old one.
+		const configuration = { request: configurationForReuse(model, context, modelId), spec: info.spec };
+
+		const triedAccountIds = new Set<string>([info.spec.accountId]);
+		const notices: string[] = [];
+
+		const makeQuotaRetry = (accountId: string): QuotaRetryHandler => {
+			return (quotaText, retryContext, retryOptions) => {
+				if (retryOptions?.signal?.aborted) {
+					new AntigravityTurn(stream, model, notices.length ? notices.join(" ") : undefined).fail(ABORT_MESSAGE, "aborted");
+					return;
+				}
+				const pausedUntil = Date.now() + parseQuotaResetMs(quotaText);
+				const outcome = onQuotaError({ accountId, modelId: model.id, pausedUntil, triedAccountIds });
+				if (!outcome || !outcome.switched || triedAccountIds.has(outcome.switched.spec.accountId)) {
+					const fallback = `Every Antigravity account is out of quota. ${info.accountName} resets ${formatResetTime(pausedUntil)}.`;
+					new AntigravityTurn(stream, model, notices.length ? notices.join(" ") : undefined)
+						.fail(outcome?.exhaustedMessage ?? fallback, "error");
+					return;
+				}
+				const next = outcome.switched;
+				triedAccountIds.add(next.spec.accountId);
+				notices.push(
+					`Antigravity account "${outcome.previousAccountName}" reached its quota (resets ${formatResetTime(outcome.previousPausedUntil)}). Switched to "${next.accountName}".`,
+				);
+				const nextCatalogModel = next.catalog.models.find((candidate) => candidate.id === model.id);
+				if (!nextCatalogModel) {
+					new AntigravityTurn(stream, model, notices.join(" "))
+						.fail(`Model ${model.id} isn't available on Antigravity account ${next.accountName}.`, "error");
+					return;
+				}
+				const nextModelId = variantModelId(nextCatalogModel, retryOptions?.reasoning);
+				const nextTurn = new AntigravityTurn(stream, model, notices.join(" "));
+				const nextConfig = { request: configurationForReuse(model, retryContext, nextModelId), spec: next.spec };
+				startProcess(next.spec, spawnAcp, nextTurn, nextModelId, retryContext, retryOptions, owner, nextConfig, makeQuotaRetry(next.spec.accountId))
+					.catch((error: unknown) => {
+						console.error("Antigravity failover turn failed to start:", error);
+						nextTurn.fail(
+							retryOptions?.signal?.aborted ? ABORT_MESSAGE : errorMessage(error, next.spec.accountId),
+							retryOptions?.signal?.aborted ? "aborted" : "error",
+						);
+					});
+			};
+		};
+
 		const turn = new AntigravityTurn(stream, model);
-		const spec = resolveSpec();
-		if (!spec) { turn.fail(ANTIGRAVITY_UNAVAILABLE, "error"); return stream; }
-		const catalogModel = antigravityCatalog().models.find((candidate) => candidate.id === model.id);
-		const modelId = catalogModel ? variantModelId(catalogModel, options?.reasoning) : model.id;
-		// A new runtime/profile must not continue a child launched with the old one.
-		const configuration = { request: configurationForReuse(model, context, modelId), spec };
-		if (continueLiveProcess(turn, owner, options?.sessionId, configuration, context.messages, options?.signal)) return stream;
-		startProcess(spec, spawnAcp, turn, modelId, context, options, owner, configuration).catch((error: unknown) => {
+		const quotaRetry = makeQuotaRetry(info.spec.accountId);
+		if (continueLiveProcess(turn, owner, configuration, context, options, quotaRetry)) return stream;
+		startProcess(info.spec, spawnAcp, turn, modelId, context, options, owner, configuration, quotaRetry).catch((error: unknown) => {
 			console.error("Antigravity turn failed to start:", error);
-			turn.fail(options?.signal?.aborted ? ABORT_MESSAGE : errorMessage(error), options?.signal?.aborted ? "aborted" : "error");
+			turn.fail(options?.signal?.aborted ? ABORT_MESSAGE : errorMessage(error, info.spec.accountId), options?.signal?.aborted ? "aborted" : "error");
 		});
 		return stream;
 	};

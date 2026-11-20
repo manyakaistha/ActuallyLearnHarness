@@ -15,7 +15,7 @@ export const ACP_PROTOCOL_VERSION = 1;
 /** Printed by agy (non-JSON stdout) when it needs a browser sign-in. */
 export const ANTIGRAVITY_AUTH_URL_PREFIX = "Open the following link to authenticate the ACP server: ";
 
-/** Ambient Google credentials must never pick another account or billing project. */
+/** Ambient Google credentials and host-browser/override vars must never pick another account or billing project. */
 const REMOVED_ENV_KEYS = new Set([
 	"GEMINI_API_KEY",
 	"GOOGLE_API_KEY",
@@ -26,7 +26,12 @@ const REMOVED_ENV_KEYS = new Set([
 	"GOOGLE_GENAI_USE_VERTEXAI",
 	"GCLOUD_PROJECT",
 	"CLOUDSDK_CORE_PROJECT",
+	"AGY_ACP_CCPA_PROJECT",
+	"AGY_ACP_ENABLE_OAUTH",
+	"AGY_ACP_FORCE_FILE_STORAGE",
+	"AGY_CLI_DISABLE_AUTO_UPDATE",
 	"GEMINI_HOME",
+	"BROWSER",
 	"AGY_ADC_AUTH",
 	"ELECTRON_RUN_AS_NODE",
 ]);
@@ -36,6 +41,10 @@ export interface AntigravityLaunchSpec {
 	binary: string;
 	/** Private GEMINI_HOME / --gemini-dir: isolates hooks, MCP, skills and rules. */
 	profileDir: string;
+	/** LearnHarness account id that owns this profile. */
+	accountId: string;
+	/** Per-account temp root where per-process `run-XXXXXX` TMPDIRs live. */
+	tempRoot: string;
 }
 
 export function antigravityArgs(profileDir: string): string[] {
@@ -51,12 +60,36 @@ export function antigravityArgs(profileDir: string): string[] {
 	];
 }
 
-export function antigravityEnv(profileDir: string, base: Record<string, string | undefined> = externalCliEnv()): NodeJS.ProcessEnv {
+export function antigravityEnv(
+	profileDir: string,
+	tempDir: string,
+	base: Record<string, string | undefined> = externalCliEnv(),
+): NodeJS.ProcessEnv {
 	const env: Record<string, string | undefined> = {};
 	for (const [key, value] of Object.entries(base)) {
 		if (!REMOVED_ENV_KEYS.has(key.toUpperCase())) env[key] = value;
 	}
-	return { ...env, GEMINI_HOME: profileDir } as unknown as NodeJS.ProcessEnv;
+	return {
+		...env,
+		SSH_CONNECTION: base.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+		GEMINI_HOME: profileDir,
+		AGY_ACP_FORCE_FILE_STORAGE: "1",
+		AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+		TMPDIR: tempDir,
+	} as unknown as NodeJS.ProcessEnv;
+}
+
+export function antigravityLoginEnv(
+	profileDir: string,
+	tempDir: string,
+	base: Record<string, string | undefined> = externalCliEnv(),
+): NodeJS.ProcessEnv {
+	const env = antigravityEnv(profileDir, tempDir, base);
+	for (const key of Object.keys(env)) {
+		const upper = key.toUpperCase();
+		if (upper === "DISPLAY" || upper === "WAYLAND_DISPLAY") delete env[key];
+	}
+	return env;
 }
 
 export class AcpRequestError extends Error {
@@ -190,8 +223,13 @@ export class AcpConnection {
 
 /** Launch `agy acp` and complete `initialize`. Never advertises fs/terminal:
  * agy's built-in file and command tools must not get a client to act through. */
-export async function startAcp(spec: AntigravityLaunchSpec, cwd: string, spawnAcp: SpawnAcp = defaultSpawnAcp): Promise<{ connection: AcpConnection; initialize: AcpInitializeResult }> {
-	const connection = new AcpConnection(spawnAcp(spec.binary, antigravityArgs(spec.profileDir), { cwd, env: antigravityEnv(spec.profileDir) }));
+export async function startAcp(
+	spec: AntigravityLaunchSpec,
+	cwd: string,
+	tempDir: string,
+	spawnAcp: SpawnAcp = defaultSpawnAcp,
+): Promise<{ connection: AcpConnection; initialize: AcpInitializeResult }> {
+	const connection = new AcpConnection(spawnAcp(spec.binary, antigravityArgs(spec.profileDir), { cwd, env: antigravityEnv(spec.profileDir, tempDir) }));
 	try {
 		const initialize = await connection.request<AcpInitializeResult>("initialize", {
 			protocolVersion: ACP_PROTOCOL_VERSION,
@@ -208,7 +246,10 @@ export interface AcpInitializeResult {
 	protocolVersion?: number;
 	agentInfo?: { name?: string; version?: string };
 	authMethods?: { id: string; name?: string }[];
-	agentCapabilities?: { _meta?: { antigravity?: { systemPrompt?: { append?: boolean } } } };
+	agentCapabilities?: {
+		auth?: { logout?: boolean };
+		_meta?: { antigravity?: { systemPrompt?: { append?: boolean } } };
+	};
 }
 
 export interface AcpConfigOption {
