@@ -68,7 +68,7 @@ const CREDENTIAL_TEMP = /^(?:\.auth\.json\.tmp-\d+|(?:chatgpt|github-copilot|xai
 const ATOMIC_TEMP_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function credentialFiles(authFile) {
-	return [authFile, ...SUBSCRIPTION_FILES.map((name) => path.join(path.dirname(authFile), name))];
+	return [authFile, ...SUBSCRIPTION_FILES.map((name) => path.join(/* turbopackIgnore: true */ path.dirname(authFile), name))];
 }
 
 function isCredentialTemp(absolute, directory, authBasename) {

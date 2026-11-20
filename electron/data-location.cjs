@@ -57,8 +57,8 @@ function validateTree(root, disk = fs) {
 	if (!stat.isDirectory()) throw new Error(`Expected a directory: ${root}`);
 	disk.accessSync(root, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK);
 	for (const name of MANAGED_ITEMS) {
-		const file = path.join(root, name);
-		if (disk.lstatSync(file, { throwIfNoEntry: false })) visit(file);
+		const file = path.join(/* turbopackIgnore: true */ root, name);
+		if (disk.lstatSync(/* turbopackIgnore: true */ file, { throwIfNoEntry: false })) visit(file);
 	}
 	readStoreId(root, disk);
 }
