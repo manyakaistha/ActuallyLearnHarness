@@ -48,6 +48,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { JobsContext } from "@/components/jobs-context";
 import { StatsBar } from "@/components/stats-bar";
+import { notifySettingsSaved } from "@/components/settings-signal";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
 	isProviderKeyRefusal,
@@ -369,6 +370,13 @@ export function Chat({
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
 	const assistantNotices = useMemo(() => assistantNoticesOf(nativeMessages), [nativeMessages]);
+	const seenNoticesCountRef = useRef(assistantNotices.size);
+	useEffect(() => {
+		if (assistantNotices.size > seenNoticesCountRef.current) {
+			notifySettingsSaved("antigravity");
+		}
+		seenNoticesCountRef.current = assistantNotices.size;
+	}, [assistantNotices.size]);
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
 	setReattachSettled(() => reattachSettledRef.current());
