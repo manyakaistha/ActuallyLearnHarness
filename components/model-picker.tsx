@@ -10,6 +10,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
 import { ModelPickerPill } from "@/components/model-picker-pill";
+import { AntigravityAccountSwitcher } from "@/components/antigravity-account-switcher";
 import { Hint } from "@/components/ui/hint";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { useModelCatalog } from "@/components/model-catalog";
@@ -270,81 +271,86 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		if (kind === "model") refresh();
 	};
 
+	const selectedModel = effectiveProvider && effectiveId ? `${effectiveProvider}:${effectiveId}` : undefined;
+
 	return (
-		<div ref={containerRef} className="relative flex items-center gap-1.5" data-testid="model-control">
-			<Hint
-				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
-				action="open-model-picker"
-				side="bottom"
-			>
-				<ModelPickerPill
-					data-testid="stats-model"
-					onClick={() => openMenu("model")}
-					aria-expanded={open === "model"}
-				>{effectiveId ? prettyModel(effectiveId) : "—"}</ModelPickerPill>
-			</Hint>
-			<Hint
-				// "Thinking" + its real shortcut via the registry (owner interlude
-				// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
-				// rebind-live like every Hint suffix.
-				label="Thinking"
-				action="cycle-thinking"
-				side="bottom"
-			>
-				<ModelPickerPill
-					data-testid="stats-thinking"
-					onClick={() => {
-						if (entry === undefined) return;
-						openMenu("thinking");
-					}}
-					aria-expanded={open === "thinking"}
-				>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
-			</Hint>
-
-			{/* The shared dropdown body (extracted 2026-09-20): the agent
-			    settings' slot selects and the setup dialog use the exact same
-			    one. */}
-			{open === "model" && (
-				<MenuShell
-					anchorRef={containerRef}
-					testid="model-menu" onClose={() => { setOpen(null); return "closed"; }}
-					preferredSide="up"
-					menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl"
+		<div className="flex items-center gap-1.5">
+			<div ref={containerRef} className="relative flex items-center gap-1.5" data-testid="model-control">
+				<Hint
+					label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
+					action="open-model-picker"
+					side="bottom"
 				>
-					{error && <div className="mb-1.5 text-destructive">{error}</div>}
-					<ModelMenuList
-						models={catalog?.models}
-						effectiveId={effectiveId}
-						effectiveProvider={effectiveProvider}
-						onPick={pickModel}
-						footer={
-							catalog && catalog.models.length === 0
-								? "No models — add a provider key in Keys"
-								: chatId
-									? "This session's model"
-									: "Strong tier — the default for new sessions"
-						}
-					/>
-				</MenuShell>
-			)}
-
-			{open === "thinking" && (
-				<MenuShell
-					anchorRef={containerRef}
-					testid="thinking-menu" onClose={() => { setOpen(null); return "closed"; }}
-					preferredSide="up"
-					menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					<ModelPickerPill
+						data-testid="stats-model"
+						onClick={() => openMenu("model")}
+						aria-expanded={open === "model"}
+					>{effectiveId ? prettyModel(effectiveId) : "—"}</ModelPickerPill>
+				</Hint>
+				<Hint
+					// "Thinking" + its real shortcut via the registry (owner interlude
+					// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
+					// rebind-live like every Hint suffix.
+					label="Thinking"
+					action="cycle-thinking"
+					side="bottom"
 				>
-					<ThinkingMenuList
-						levels={catalog ? levels : []}
-						effectiveLevel={effectiveLevel}
-						onPick={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
-						empty={catalog ? (effectiveId ? `${prettyModel(effectiveId)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
-						footer="Levels this model actually supports"
-					/>
-					{error && <div className="mt-1 text-destructive">{error}</div>}
-				</MenuShell>
-			)}
+					<ModelPickerPill
+						data-testid="stats-thinking"
+						onClick={() => {
+							if (entry === undefined) return;
+							openMenu("thinking");
+						}}
+						aria-expanded={open === "thinking"}
+					>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
+				</Hint>
+
+				{/* The shared dropdown body (extracted 2026-09-20): the agent
+				    settings' slot selects and the setup dialog use the exact same
+				    one. */}
+				{open === "model" && (
+					<MenuShell
+						anchorRef={containerRef}
+						testid="model-menu" onClose={() => { setOpen(null); return "closed"; }}
+						preferredSide="up"
+						menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl"
+					>
+						{error && <div className="mb-1.5 text-destructive">{error}</div>}
+						<ModelMenuList
+							models={catalog?.models}
+							effectiveId={effectiveId}
+							effectiveProvider={effectiveProvider}
+							onPick={pickModel}
+							footer={
+								catalog && catalog.models.length === 0
+									? "No models — add a provider key in Keys"
+									: chatId
+										? "This session's model"
+										: "Strong tier — the default for new sessions"
+							}
+						/>
+					</MenuShell>
+				)}
+
+				{open === "thinking" && (
+					<MenuShell
+						anchorRef={containerRef}
+						testid="thinking-menu" onClose={() => { setOpen(null); return "closed"; }}
+						preferredSide="up"
+						menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					>
+						<ThinkingMenuList
+							levels={catalog ? levels : []}
+							effectiveLevel={effectiveLevel}
+							onPick={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
+							empty={catalog ? (effectiveId ? `${prettyModel(effectiveId)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
+							footer="Levels this model actually supports"
+						/>
+						{error && <div className="mt-1 text-destructive">{error}</div>}
+					</MenuShell>
+				)}
+			</div>
+			<AntigravityAccountSwitcher selectedModel={selectedModel} />
 		</div>
 	);
 }
