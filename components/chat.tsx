@@ -67,7 +67,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowLeftRightIcon, ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -237,6 +237,26 @@ function SystemLine({ children, testId }: { children: React.ReactNode; testId?: 
 	);
 }
 
+/** Map native assistant message ids to their app-only `lhNotice` string. */
+export function assistantNoticesOf(messages: readonly LhMessage[]): ReadonlyMap<string, string> {
+	const notices = new Map<string, string>();
+	for (const message of messages) {
+		if (message.role === "assistant" && typeof message.lhNotice === "string" && message.lhNotice.trim()) {
+			notices.set(message.id, message.lhNotice);
+		}
+	}
+	return notices;
+}
+
+export function AssistantNotice({ notice }: { notice: string }) {
+	return (
+		<div data-testid="assistant-notice" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+			<ArrowLeftRightIcon className="size-3 shrink-0" aria-hidden="true" />
+			<span>{notice}</span>
+		</div>
+	);
+}
+
 /** One immediate optimistic placeholder; only its wording changes during
  * host-managed submission evaluation. The spinner keeps its identity. */
 export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
@@ -348,6 +368,7 @@ export function Chat({
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
+	const assistantNotices = useMemo(() => assistantNoticesOf(nativeMessages), [nativeMessages]);
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
 	setReattachSettled(() => reattachSettledRef.current());
@@ -1922,11 +1943,14 @@ export function Chat({
 																<ReasoningContent>{part.text ?? ""}</ReasoningContent>
 															</Reasoning>
 														);
-													case "step-start":
+													case "step-start": {
+														const notice = part.sourceMessageId ? assistantNotices.get(part.sourceMessageId) : undefined;
 														return <Fragment key={`step-${pi}`}>
 															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
 															{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
+															{notice && <AssistantNotice notice={notice} />}
 														</Fragment>;
+													}
 													case "data-plan-block":
 														// The plan in the chat (wave 4): a frozen snapshot
 														// block — rendered as carried, never re-derived.
