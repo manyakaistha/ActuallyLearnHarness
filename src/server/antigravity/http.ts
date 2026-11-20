@@ -48,8 +48,8 @@ function status(): AntigravityStatus {
 	};
 }
 
-async function readStatus() {
-	if (antigravityEnabled() && currentRuntime() && !active) await checkLatestVersion();
+async function readStatus(checkUpdates: boolean) {
+	if (checkUpdates && antigravityEnabled() && currentRuntime() && !active) await checkLatestVersion();
 	return status();
 }
 
@@ -107,7 +107,7 @@ function background(action: AntigravityAction): boolean {
 
 interface AntigravityHttpDeps {
 	enabled(): boolean;
-	readStatus(): AntigravityStatus | Promise<AntigravityStatus>;
+	readStatus(checkUpdates: boolean): AntigravityStatus | Promise<AntigravityStatus>;
 	runAction(action: AntigravityAction): AntigravityStatus | Promise<AntigravityStatus>;
 }
 
@@ -123,7 +123,10 @@ export async function antigravityResponse(
 		|| (supplied !== null && supplied !== origin)) {
 		return Response.json({ error: "Antigravity controls require a same-origin LearnHarness request." }, { status: 403, headers: HEADERS });
 	}
-	if (request.method === "GET") return Response.json(await deps.readStatus(), { headers: HEADERS });
+	if (request.method === "GET") {
+		const checkUpdates = new URL(request.url).searchParams.get("checkUpdates") === "1";
+		return Response.json(await deps.readStatus(checkUpdates), { headers: HEADERS });
+	}
 
 	const body = await request.json().catch(() => null) as { action?: AntigravityAction } | null;
 	if (!deps.enabled()) return Response.json({ error: "Antigravity is disabled." }, { status: 403, headers: HEADERS });

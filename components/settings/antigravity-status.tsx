@@ -50,26 +50,41 @@ export function AntigravityInstallationStatus() {
 		}
 	}, []);
 
-	const read = useCallback(async (clearError = true) => {
+	const read = useCallback(async ({ clearError = true, checkUpdates = false } = {}) => {
 		const controller = startRequest();
-		try {
-			const response = await fetch(API, { cache: "no-store", signal: controller.signal, headers: INTENT });
+		const fetchStatus = async (url: string) => {
+			const response = await fetch(url, { cache: "no-store", signal: controller.signal, headers: INTENT });
 			if (!response.ok) throw new Error("status unavailable");
 			const next: unknown = await response.json();
 			if (!isStatus(next)) throw new Error("invalid status");
-			if (!controller.signal.aborted) {
-				acceptStatus(next);
-				if (clearError) setError(null);
-			}
+			return next;
+		};
+		let next: AntigravityStatus;
+		try {
+			next = await fetchStatus(API);
 		} catch {
 			if (!controller.signal.aborted && clearError) setError("Could not load Antigravity status.");
+			return;
 		}
+		if (controller.signal.aborted) return;
+		acceptStatus(next);
+		if (clearError) setError(null);
+		if (!checkUpdates || !next.enabled || !next.runtime.version || backgroundAction(next)) return;
+		const checked = await fetchStatus(`${API}?checkUpdates=1`).catch(() => null);
+		if (checked && !controller.signal.aborted) acceptStatus(checked);
 	}, [acceptStatus, startRequest]);
 
 	useEffect(() => {
-		void read();
+		void read({ checkUpdates: true });
 		return () => request.current?.abort();
 	}, [read]);
+
+	useEffect(() => {
+		if (saving || acting) return;
+		const onFocus = () => { void read({ clearError: false, checkUpdates: true }); };
+		window.addEventListener("focus", onFocus);
+		return () => window.removeEventListener("focus", onFocus);
+	}, [saving, acting, read]);
 
 	const enabled = status?.enabled === true;
 	const processing = backgroundAction(status);
@@ -113,7 +128,7 @@ export function AntigravityInstallationStatus() {
 		} finally {
 			if (!controller.signal.aborted) {
 				setSaving(false);
-				if (recheck) void read();
+				if (recheck) void read({ checkUpdates: true });
 			}
 		}
 	};
@@ -144,7 +159,7 @@ export function AntigravityInstallationStatus() {
 		} finally {
 			if (!controller.signal.aborted) {
 				setActing(false);
-				if (recheck) void read(false);
+				if (recheck) void read({ clearError: false });
 			}
 		}
 	};

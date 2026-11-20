@@ -56,6 +56,22 @@ test("a same-origin GET can read disabled status with no cache", async () => {
 	assert.deepEqual(await response.json(), status);
 });
 
+test("normal status polls do not request a release check", async () => {
+	const checks: boolean[] = [];
+	const deps = {
+		...forbiddenDeps,
+		readStatus: (checkUpdates: boolean) => {
+			checks.push(checkUpdates);
+			return status;
+		},
+	};
+	const poll = request("GET", { origin });
+	const updateCheck = new Request(`${poll.url}?checkUpdates=1`, { headers: poll.headers });
+	assert.equal((await antigravityResponse(poll, deps)).status, 200);
+	assert.equal((await antigravityResponse(updateCheck, deps)).status, 200);
+	assert.deepEqual(checks, [false, true]);
+});
+
 test("disabled settings and unsupported commands never dispatch an action", async () => {
 	const disabled = await antigravityResponse(request("POST", { origin }), { ...forbiddenDeps, enabled: () => false });
 	assert.equal(disabled.status, 403);
