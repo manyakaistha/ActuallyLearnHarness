@@ -67,6 +67,7 @@ export * from "./cost-summary.ts";
 export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, type ClaudeCodeStatus } from "./contracts/claude-code.ts";
 export {
 	ANTIGRAVITY_ACTIONS,
+	ANTIGRAVITY_PROVIDER,
 	ANTIGRAVITY_REQUEST_HEADER,
 	type AntigravityAccountAction,
 	type AntigravityAccountOperation,
