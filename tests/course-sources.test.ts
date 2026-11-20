@@ -696,3 +696,27 @@ it("source deletion is refused while a course-folder file is mid-extraction (acr
 	while (courseScanning(courseId)) await waitForCourseScanForTests(courseId);
 	assert.doesNotThrow(() => deleteSources({ sourceIds: [sourceId], folderIds: [], deleteSessions: false }));
 });
+
+it("reports active scans (data-folder moves wait) and survives a data-folder change notification", async () => {
+	const { anyCourseScanning } = await import("../src/server/course-sources.ts");
+	const { setActiveDataDir, getDataLocationState } = await import("../config.ts");
+	const folder = path.join(root, "datadir-switch");
+	writeText(path.join(folder, "a.md"), "# a");
+	const { courseId } = createCourseWithFolder("DirSwitch", folder);
+	let release!: () => void;
+	const gate = new Promise<void>((r) => { release = r; });
+	let entered!: () => void;
+	const started = new Promise<void>((r) => { entered = r; });
+	setCourseExtractorForTests(async () => { entered(); await gate; return { nodes: 1, chains: 0 }; });
+	startCourseScan(courseId);
+	await started;
+	assert.equal(anyCourseScanning(), true);
+	release();
+	while (courseScanning(courseId)) await waitForCourseScanForTests(courseId);
+	assert.equal(anyCourseScanning(), false);
+	assert.equal(courseFileStatuses(courseId).length, 1);
+	// Re-announcing the folder runs the change listeners; statuses then come
+	// from the (unchanged) store records rather than the dropped cache.
+	setActiveDataDir(getDataLocationState().currentDir);
+	assert.deepEqual(courseFileStatuses(courseId).map((s) => s.state), ["extracted"]);
+});

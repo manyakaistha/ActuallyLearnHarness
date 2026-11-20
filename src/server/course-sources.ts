@@ -7,6 +7,7 @@ import { IMPORT_EXTENSIONS, MAX_IMPORT_BYTES } from "../../lib/notes-import-limi
 import { NotesImportError } from "../agent/subagents/extraction.ts";
 import type { CourseFileStatus, CourseFolder, CourseState } from "../core/contracts/courses.ts";
 import { emit } from "../core/events.ts";
+import { onDataDirChange } from "../../config.ts";
 import { placeImportedSource } from "../core/source-organization.ts";
 import { isWithin } from "../agent/tools/file-access.ts";
 import { protectedSourceChecker } from "../agent/tools/fs-shared.ts";
@@ -532,6 +533,18 @@ export function courseFileStatuses(courseId: string): CourseFileStatus[] {
 	}
 	return out;
 }
+
+/** True while any course scan pass runs (data-folder changes wait). */
+export function anyCourseScanning(): boolean {
+	return runtime().activeScans.size > 0;
+}
+
+/** File statuses are per data folder: forget them when the folder changes. */
+onDataDirChange(() => {
+	const rt = runtime();
+	rt.statuses.clear();
+	rt.pendingScans.clear();
+});
 
 /** True while any course-folder file is mid-extraction (source deletion waits). */
 export function courseSourcesExtracting(): boolean {

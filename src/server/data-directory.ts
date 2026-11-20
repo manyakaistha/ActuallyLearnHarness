@@ -21,6 +21,7 @@ import { disposePluginsForDataChange } from "./plugins.ts";
 import { hasRunningCompactions } from "./compaction.ts";
 import { pluginWorkerActivities } from "./plugin-worker-activity.ts";
 import { hasRunningTurns } from "./turn-liveness.ts";
+import { anyCourseScanning } from "./course-sources.ts";
 
 export class DataDirectoryInputError extends Error {}
 export { DataDirectoryBusyError };
@@ -116,9 +117,13 @@ function assertNotBusy(): void {
 		throw new DataDirectoryBusyError("A session turn or compaction is running. Wait for it to finish before changing the data directory.");
 	}
 	if (hasLiveJobs()) throw new DataDirectoryBusyError("Background jobs are still running. Wait for them to finish before changing the data directory.");
+	if (anyCourseScanning()) {
+		throw new DataDirectoryBusyError("A course is still scanning its folders. Wait for it to finish before changing the data directory.");
+	}
 }
 
 function broadcastDataDirSwitch(): void {
+	emit("courses-changed", {});
 	emit("chats-changed", {});
 	emit("sources-changed", {});
 	emit("plugins-changed", {});
