@@ -8,7 +8,9 @@ import path from "node:path";
 import { after, beforeEach, describe, it, mock } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 
-const scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lh-data-dir-test-"));
+// Canonical temp root: macOS os.tmpdir() is /var/… → /private/var/…, and
+// the data-folder code rightly refuses a path that resolves elsewhere.
+const scratchRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "lh-data-dir-test-")));
 const defaultDataDir = path.join(scratchRoot, "default-data");
 const configFile = path.join(scratchRoot, "userData", "data-location.json");
 const authFile = path.join(scratchRoot, "userData", "auth.json");
