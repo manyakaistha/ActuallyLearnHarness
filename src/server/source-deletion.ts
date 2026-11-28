@@ -29,10 +29,20 @@ export function parseSourceDeletion(raw: unknown): SourceDeletionRequest {
  * refusal as the old chains-view deletion. No imports or turns are cancelled.
  * Missing entries are harmless on retry after a partially completed I/O failure. */
 export function deleteSources(raw: unknown): SourceDirectory & { graphRevision: number } {
+	return deleteSelectedSources(raw);
+}
+
+/** The course scanner has excluded and drained this source before calling. */
+export function deleteSettledCourseFileSource(sourceId: string): void {
+	deleteSelectedSources({ sourceIds: [sourceId], folderIds: [], deleteSessions: false }, true);
+}
+
+function deleteSelectedSources(raw: unknown, settledCourseFile = false): SourceDirectory & { graphRevision: number } {
 	const request = parseSourceDeletion(raw);
 	const directory = sourceDirectory.read(); // validate organization before any destructive write
-	const targets = directory.sources.filter((s) => request.sourceIds.includes(s.id));
-	if (targets.length && (extractionStatuses().length || courseSourcesExtracting())) throw new SourceDeletionError("An extraction is running — try again when the activity dock drains.", 409, "extraction_running");
+	const targets = directory.sources.filter((s) => request.sourceIds.includes(s.id)
+		&& (!settledCourseFile || s.kind === "notes"));
+	if (!settledCourseFile && targets.length && (extractionStatuses().length || courseSourcesExtracting())) throw new SourceDeletionError("An extraction is running — try again when the activity dock drains.", 409, "extraction_running");
 	if (request.deleteSessions) for (const entry of targets) if (entry.kind === "chat") {
 		const blocker = runningWorkBlocker(entry.id);
 		if (blocker) throw new SourceDeletionError(blocker.error, blocker.status, blocker.code);

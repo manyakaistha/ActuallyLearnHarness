@@ -317,6 +317,7 @@ export function applyCourseAction(state: CourseState, action: CourseAction, fres
 			course(action.id);
 			const rec = Object.hasOwn(next.folderFiles, action.path) ? next.folderFiles[action.path] : undefined;
 			if (!rec || rec.courseId !== action.id || !rec.excluded) throw new Error("This file is not excluded from the course.");
+			if (rec.removalPending) throw new Error("Finish removing this file before including it again.");
 			delete next.folderFiles[action.path];
 			return next;
 		}

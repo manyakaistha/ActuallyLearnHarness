@@ -37,6 +37,8 @@ export interface CourseFolderFile {
 	/** Its knowledge was deleted by the learner: rescans skip the file until
 	 * "Include again" ({ action: "include-file" }) clears this entry. */
 	excluded?: boolean;
+	/** Excluded before graph cleanup finished. Retrying removal completes it. */
+	removalPending?: boolean;
 	/** Decoder notice from the last extraction (e.g. image-only PDF pages
 	 * skipped), kept so unchanged rescans still show it. */
 	notice?: string;
@@ -124,9 +126,10 @@ export interface CoursesView {
 	membership: Record<string, string>;
 }
 
-/** POST /api/courses bodies: a CourseAction, or { action: "rescan", id } which
- * starts a background scan of the course's folders (new/changed files). */
-export type CourseRequest = CourseAction | { action: "rescan"; id: string };
+/** POST /api/courses supports course edits, rescans and per-file removal. */
+export type CourseRequest = CourseAction
+	| { action: "rescan"; id: string }
+	| { action: "remove-file"; id: string; folderId: string; path: string };
 
 /** POST /api/courses/files — multipart/form-data with field `courseId` and one
  * or more `files` (each File's name is kept; clashes get " (2)", " (3)"…).

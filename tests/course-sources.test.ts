@@ -720,3 +720,97 @@ it("reports active scans (data-folder moves wait) and survives a data-folder cha
 	setActiveDataDir(getDataLocationState().currentDir);
 	assert.deepEqual(courseFileStatuses(courseId).map((s) => s.state), ["extracted"]);
 });
+
+it("removes queued, running and extracted files through the course API and allows explicit re-inclusion", async () => {
+	const { POST } = await import("../app/api/courses/route.ts");
+	const folder = fs.mkdtempSync(path.join(root, "remove-file-"));
+	const extracted = writeText(path.join(folder, "a.md"), "extracted");
+	const running = writeText(path.join(folder, "b.md"), "running");
+	const queued = writeText(path.join(folder, "c.md"), "queued");
+	const { courseId, folderId } = createCourseWithFolder("Remove files", folder);
+	const request = (action: string, filePath: string, targetFolder = folderId) => POST(new Request("http://localhost/api/courses", {
+		method: "POST", body: JSON.stringify({ action, id: courseId, folderId: targetFolder, path: filePath }),
+	}));
+	let entered!: () => void;
+	const enteredRun = new Promise<void>((resolve) => { entered = resolve; });
+	let stopped = false;
+	const seen: string[] = [];
+	setCourseExtractorForTests(async ({ sourceId, filePath, text, signal }) => {
+		seen.push(text);
+		stores.graphStore.upsertSource({ id: sourceId, filePath, importedAt: "now" });
+		stores.graphStore.appendNode({
+			id: sourceId, name: text, statement: text, aliases: [], createdAt: "now",
+			provenance: [{ chatId: sourceId, messageId: "chunk" }],
+		});
+		if (text === "running") {
+			await new Promise<void>((resolve) => {
+				signal.addEventListener("abort", () => { stopped = true; resolve(); }, { once: true });
+				entered();
+			});
+			signal.throwIfAborted();
+		}
+	});
+	startCourseScan(courseId);
+	await enteredRun;
+	assert.equal((await request("remove-file", queued, "wrong-folder")).status, 400);
+	assert.equal((await request("remove-file", queued)).status, 200);
+	assert.equal(stopped, false, "removing the queued file leaves the active file running");
+
+	assert.equal((await request("remove-file", extracted)).status, 200);
+	assert.ok(stores.graphStore.readNodes().some((node) => node.id === courseFileSourceId(running)));
+	assert.equal(stopped, false, "removing a completed file leaves the active file running");
+
+	assert.equal((await request("remove-file", running)).status, 200);
+	assert.equal(stopped, true);
+	await waitForCourseScanForTests(courseId);
+	assert.deepEqual(seen, ["extracted", "running"]);
+	for (const filePath of [extracted, running, queued]) {
+		const sourceId = courseFileSourceId(filePath);
+		assert.equal(courseFileStatuses(courseId).find((file) => file.path === filePath)?.state, "excluded");
+		assert.equal(stores.graphStore.readSources().some((source) => source.id === sourceId), false);
+		assert.equal(stores.graphStore.readNodes().some((node) => node.id === sourceId), false);
+		assert.equal(stores.courseStore.read().membership[sourceId], undefined);
+		assert.equal(fs.existsSync(filePath), true);
+	}
+
+	startCourseScan(courseId);
+	await waitForCourseScanForTests(courseId);
+	assert.deepEqual(seen, ["extracted", "running"]);
+	assert.equal((await request("include-file", queued)).status, 200);
+	await waitForCourseScanForTests(courseId);
+	assert.deepEqual(seen, ["extracted", "running", "queued"]);
+	assert.equal(courseFileStatuses(courseId).find((file) => file.path === queued)?.state, "extracted");
+});
+
+it("keeps a file out of rescans and permits cleanup retry after a graph write failure", async () => {
+	const { POST } = await import("../app/api/courses/route.ts");
+	const folder = fs.mkdtempSync(path.join(root, "retry-removal-"));
+	const filePath = writeText(path.join(folder, "notes.md"), "course notes");
+	const { courseId, folderId } = createCourseWithFolder("Retry removal", folder);
+	const request = (action: string) => POST(new Request("http://localhost/api/courses", {
+		method: "POST", body: JSON.stringify({ action, id: courseId, folderId, path: filePath }),
+	}));
+	const sourceId = courseFileSourceId(filePath);
+	let imports = 0;
+	setCourseExtractorForTests(async (input) => {
+		imports++;
+		stores.graphStore.upsertSource({ id: input.sourceId, filePath: input.filePath, importedAt: "now" });
+	});
+	startCourseScan(courseId);
+	await waitForCourseScanForTests(courseId);
+	const deleteSources = stores.graphStore.deleteSources;
+	stores.graphStore.deleteSources = () => { throw new Error("Graph is temporarily read-only"); };
+	try {
+		assert.equal((await request("remove-file")).status, 500);
+		assert.equal(courseFileStatuses(courseId)[0]?.state, "failed");
+		assert.equal((await request("include-file")).status, 400);
+		startCourseScan(courseId);
+		await waitForCourseScanForTests(courseId);
+		assert.equal(imports, 1);
+	} finally {
+		stores.graphStore.deleteSources = deleteSources;
+	}
+	assert.equal((await request("remove-file")).status, 200);
+	assert.equal(courseFileStatuses(courseId)[0]?.state, "excluded");
+	assert.equal(stores.graphStore.readSources().some((source) => source.id === sourceId), false);
+});

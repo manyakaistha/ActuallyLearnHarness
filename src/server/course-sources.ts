@@ -4,8 +4,8 @@ import fsSync, { type Dirent, type Stats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BYTES } from "../../lib/notes-import-limits.ts";
-import { NotesImportError } from "../agent/subagents/extraction.ts";
-import type { CourseFileStatus, CourseFolder, CourseState } from "../core/contracts/courses.ts";
+import { abortExtraction, NotesImportError } from "../agent/subagents/extraction.ts";
+import type { CourseFileStatus, CourseFolder, CourseFolderFile, CourseState } from "../core/contracts/courses.ts";
 import { emit } from "../core/events.ts";
 import { onDataDirChange } from "../../config.ts";
 import { beginDataActivity, dataMigrationInProgress } from "../store/data-write-gate.ts";
@@ -19,7 +19,7 @@ import { stores } from "./stores.ts";
 const BUSY_RETRY_DELAY_MS = 50;
 const BUSY_MAX_WAIT_MS = 120_000;
 
-export type CourseExtractor = (input: { sourceId: string; filePath: string; text: string }) => Promise<unknown>;
+export type CourseExtractor = (input: { sourceId: string; filePath: string; text: string; signal: AbortSignal }) => Promise<unknown>;
 
 interface CourseSourcesRuntime {
 	activeScans: Map<string, Promise<void>>;
@@ -28,7 +28,7 @@ interface CourseSourcesRuntime {
 	statuses: Map<string, CourseFileStatus[]>;
 	extractorOverride: CourseExtractor | null;
 	/** Sources whose whole extraction is in flight (all chunks). */
-	extracting: Set<string>;
+	extracting: Map<string, { controller: AbortController; settled: Promise<unknown> }>;
 }
 
 function runtime(): CourseSourcesRuntime {
@@ -38,8 +38,17 @@ function runtime(): CourseSourcesRuntime {
 		pendingScans: new Set(),
 		statuses: new Map(),
 		extractorOverride: null,
-		extracting: new Set(),
+		extracting: new Map(),
 	});
+}
+
+/** Stop the pipeline and wait for all writes from this course file to settle. */
+export async function stopCourseFileExtraction(sourceId: string): Promise<void> {
+	const run = runtime().extracting.get(sourceId);
+	if (!run) return;
+	run.controller.abort();
+	abortExtraction(sourceId);
+	await run.settled.catch(() => {});
 }
 
 /** Test seam to replace `extraction.importNotes` without calling real models. */
@@ -172,30 +181,32 @@ async function runExtractWithBusyRetry(
 ): Promise<"ok" | "cancelled" | "excluded"> {
 	const extract: CourseExtractor =
 		runtime().extractorOverride ??
-		((args) => extraction.importNotes({ filePath: args.filePath, text: args.text, sourceId: args.sourceId }));
+		extraction.importNotes;
 	const deadline = Date.now() + BUSY_MAX_WAIT_MS;
 	for (;;) {
 		// Checked synchronously right before the extractor starts (no await in
 		// between), so a deletion that landed during read/decode is honoured
-		// before any graph write; once extracting, source deletion is refused.
+		// before any graph write. Active removals abort the run and drain its writes.
 		const state = isCourseActive(courseId, folderId);
 		if (!state) return "cancelled";
 		if (state.folderFiles[absPath]?.excluded) return "excluded";
-		// Held across every chunk, so source deletion refuses until the whole
-		// import settles (per-chunk statuses leave gaps between chunks).
-		runtime().extracting.add(input.sourceId);
+		const controller = new AbortController();
+		const extracting = runtime().extracting;
 		try {
-			await extract(input);
-			return "ok";
+			const settled = Promise.resolve().then(() => {
+				controller.signal.throwIfAborted();
+				return extract({ ...input, signal: controller.signal });
+			});
+			extracting.set(input.sourceId, { controller, settled });
+			await settled;
+			return controller.signal.aborted ? "excluded" : "ok";
 		} catch (err) {
-			if (err instanceof NotesImportError && err.outcome === "busy" && Date.now() < deadline) {
-				await delay(BUSY_RETRY_DELAY_MS);
-				continue;
-			}
-			throw err;
+			if (controller.signal.aborted) return "excluded";
+			if (!(err instanceof NotesImportError) || err.outcome !== "busy" || Date.now() >= deadline) throw err;
 		} finally {
-			runtime().extracting.delete(input.sourceId);
+			extracting.delete(input.sourceId);
 		}
+		await delay(BUSY_RETRY_DELAY_MS);
 	}
 }
 
@@ -511,6 +522,12 @@ export function forgetCourseStatuses(courseId: string): void {
 	runtime().pendingScans.delete(courseId);
 }
 
+function excludedStatus(filePath: string, rec: CourseFolderFile): CourseFileStatus {
+	return rec.removalPending
+		? { path: filePath, folderId: rec.folderId, state: "failed", error: "Removal is pending. Use Remove source to finish cleanup." }
+		: { path: filePath, folderId: rec.folderId, state: "excluded" };
+}
+
 /** Per-file status for the course panel. */
 export function courseFileStatuses(courseId: string): CourseFileStatus[] {
 	const state = stores.courseStore.read();
@@ -526,7 +543,7 @@ export function courseFileStatuses(courseId: string): CourseFileStatus[] {
 			if (!folderIds.has(s.folderId)) continue;
 			const rec = Object.hasOwn(state.folderFiles, s.path) ? state.folderFiles[s.path] : undefined;
 			if (rec?.courseId === courseId && rec.excluded) {
-				out.push({ path: s.path, folderId: s.folderId, state: "excluded" });
+				out.push(excludedStatus(s.path, rec));
 			} else if (s.state === "extracted" && rec?.courseId !== courseId) {
 				continue;
 			} else if (s.state === "excluded" && !rec?.excluded) {
@@ -535,13 +552,19 @@ export function courseFileStatuses(courseId: string): CourseFileStatus[] {
 				out.push({ ...s });
 			}
 		}
+		const listed = new Set(out.map((file) => file.path));
+		for (const [filePath, rec] of Object.entries(state.folderFiles)) {
+			if (rec.courseId === courseId && folderIds.has(rec.folderId) && rec.removalPending && !listed.has(filePath)) {
+				out.push(excludedStatus(filePath, rec));
+			}
+		}
 		return out;
 	}
 	const out: CourseFileStatus[] = [];
 	for (const [absPath, rec] of Object.entries(state.folderFiles)) {
 		if (rec.courseId !== courseId || !folderIds.has(rec.folderId)) continue;
-		if (!fsSync.existsSync(/* turbopackIgnore: true */ absPath)) continue;
-		out.push({ path: absPath, folderId: rec.folderId, state: rec.excluded ? "excluded" : "extracted", ...(!rec.excluded && rec.notice ? { notice: rec.notice } : {}) });
+		if (!rec.removalPending && !fsSync.existsSync(/* turbopackIgnore: true */ absPath)) continue;
+		out.push(rec.excluded ? excludedStatus(absPath, rec) : { path: absPath, folderId: rec.folderId, state: "extracted", ...(rec.notice ? { notice: rec.notice } : {}) });
 	}
 	return out;
 }

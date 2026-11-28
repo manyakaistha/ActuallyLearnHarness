@@ -311,11 +311,13 @@ function FileStatusRow({
 	file,
 	folderPath,
 	onIncludeFile,
+	onRemoveFile,
 	includeBusy = false,
 }: {
 	file: CourseFileStatus;
 	folderPath?: string;
 	onIncludeFile?: (path: string) => void;
+	onRemoveFile?: (file: CourseFileStatus) => void;
 	includeBusy?: boolean;
 }) {
 	const label = displayCourseFilePath(file.path, folderPath);
@@ -335,6 +337,18 @@ function FileStatusRow({
 							className="rounded-sm border border-border px-1.5 py-0.5 font-ui text-[11px] text-foreground transition-colors hover:bg-accent disabled:opacity-40"
 						>
 							Include again
+						</button>
+					)}
+					{file.state !== "excluded" && onRemoveFile && (
+						<button
+							type="button"
+							data-testid="course-file-remove"
+							aria-label={`${file.state === "extracting" ? "Stop and remove" : file.state === "queued" ? "Remove from queue" : "Remove source"}: ${label}`}
+							disabled={includeBusy}
+							onClick={() => onRemoveFile(file)}
+							className="rounded-sm border border-border px-1.5 py-0.5 font-ui text-[11px] text-foreground transition-colors hover:bg-accent disabled:opacity-40"
+						>
+							{file.state === "extracting" ? "Stop and remove" : file.state === "queued" ? "Remove from queue" : "Remove source"}
 						</button>
 					)}
 					<span
@@ -388,6 +402,7 @@ export function CoursePanelBody({
 	onBrowseFolder,
 	onRemoveFolder,
 	onIncludeFile,
+	onRemoveFile,
 	includeBusy = false,
 	rescanBusy,
 	rescanError,
@@ -415,6 +430,7 @@ export function CoursePanelBody({
 	onBrowseFolder?: () => void;
 	onRemoveFolder: (folderId: string) => void;
 	onIncludeFile?: (path: string) => void;
+	onRemoveFile?: (file: CourseFileStatus) => void;
 	includeBusy?: boolean;
 	rescanBusy: boolean;
 	rescanError: string;
@@ -635,6 +651,7 @@ export function CoursePanelBody({
 												file={file}
 												folderPath={folder.path}
 												onIncludeFile={onIncludeFile}
+												onRemoveFile={onRemoveFile}
 												includeBusy={includeBusy}
 											/>
 										))}
@@ -809,6 +826,20 @@ export function CoursePanelDialog({
 		}
 	};
 
+	const handleRemoveFile = async (file: CourseFileStatus) => {
+		if (includeBusy) return;
+		setIncludeBusy(true);
+		setFolderError("");
+		try {
+			await mutate({ action: "remove-file", id: course.id, folderId: file.folderId, path: file.path });
+		} catch (err) {
+			setFolderError(err instanceof Error ? err.message : String(err));
+		} finally {
+			window.dispatchEvent(new CustomEvent("lh:graph-revision"));
+			setIncludeBusy(false);
+		}
+	};
+
 	const handleRescan = async () => {
 		if (rescanBusy) return;
 		setRescanBusy(true);
@@ -863,6 +894,7 @@ export function CoursePanelDialog({
 				onBrowseFolder={() => void handleBrowseFolder()}
 				onRemoveFolder={(folderId) => void handleRemoveFolder(folderId)}
 				onIncludeFile={(filePath) => void handleIncludeFile(filePath)}
+				onRemoveFile={(file) => void handleRemoveFile(file)}
 				includeBusy={includeBusy}
 				rescanBusy={rescanBusy}
 				rescanError={rescanError}

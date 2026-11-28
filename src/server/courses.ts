@@ -15,13 +15,15 @@ import type {
 	CoursesView,
 } from "../core/contracts/courses.ts";
 import type { SourceDirectory } from "../core/source-organization.ts";
+import { withGraphAuditLock } from "../agent/subagents/extraction.ts";
 import { isWithin, realSourcePath } from "../agent/tools/file-access.ts";
 import { isProtectedSourcePath, isSensitivePath } from "../agent/tools/fs-shared.ts";
 import { applyCourseAction, courseClosure, courseOf, ownSourcesOf, parseCourseAction, sourceInFilter } from "../core/courses.ts";
 import { emit } from "../core/events.ts";
-import { courseFileStatuses, courseScanning, forgetCourseStatuses, startCourseScan } from "./course-sources.ts";
+import { beginDataActivity } from "../store/data-write-gate.ts";
+import { courseFileSourceId, courseFileStatuses, courseScanning, forgetCourseStatuses, startCourseScan, stopCourseFileExtraction } from "./course-sources.ts";
 import { expandFolder } from "./file-access.ts";
-import { deleteSources, SourceDeletionError } from "./source-deletion.ts";
+import { deleteSettledCourseFileSource, deleteSources, SourceDeletionError } from "./source-deletion.ts";
 import { readBoundedJsonBody, sourceDirectory } from "./source-organization.ts";
 import { stores } from "./stores.ts";
 
@@ -147,11 +149,61 @@ export function scopedSourceDirectory(courseParam?: string | null): SourceDirect
 	};
 }
 
-export function mutateCourses(raw: unknown): CoursesView {
+function pendingCourseFileRemovals(): Map<string, { courseId: string; folderId: string }> {
+	const g = globalThis as typeof globalThis & { __lhCourseFileRemovals?: Map<string, { courseId: string; folderId: string }> };
+	return (g.__lhCourseFileRemovals ??= new Map());
+}
+
+async function removeCourseFile(record: Record<string, unknown>): Promise<CoursesView> {
+	const { id, folderId, path: filePath } = record;
+	if (typeof id !== "string" || typeof folderId !== "string" || typeof filePath !== "string"
+		|| !courseFileStatuses(id).some((file) => file.path === filePath && file.folderId === folderId)) {
+		throw new CourseInputError("File no longer belongs to this course folder.");
+	}
+	const removals = pendingCourseFileRemovals();
+	if (removals.has(filePath)) throw new CourseInputError("This file is already being removed.");
+	const state = stores.courseStore.read();
+	const previous = state.folderFiles[filePath];
+	if (previous && (previous.courseId !== id || previous.folderId !== folderId)) {
+		throw new CourseInputError("File no longer belongs to this course folder.");
+	}
+	const sourceId = previous?.sourceId ?? courseFileSourceId(filePath);
+	const needsCleanup = previous?.removalPending || Object.hasOwn(state.membership, sourceId)
+		|| stores.graphStore.readSources().some((source) => source.id === sourceId);
+	const releaseActivity = beginDataActivity();
+	removals.set(filePath, { courseId: id, folderId });
+	try {
+		// Persist before waiting so queued files and later scans skip it.
+		state.folderFiles[filePath] = {
+			...previous, courseId: id, folderId, sourceId,
+			sha256: previous?.sha256 ?? "", extractedAt: previous?.extractedAt ?? "", excluded: true,
+			...(needsCleanup ? { removalPending: true } : {}),
+		};
+		stores.courseStore.write(state);
+		await stopCourseFileExtraction(sourceId);
+		if (needsCleanup) {
+			await withGraphAuditLock(() => {
+				assertDataStoreWritable();
+				deleteSettledCourseFileSource(sourceId);
+				const latest = stores.courseStore.read();
+				delete latest.folderFiles[filePath]!.removalPending;
+				stores.courseStore.write(latest);
+			});
+		}
+		emit("sources-changed", {});
+		return coursesView();
+	} finally {
+		removals.delete(filePath);
+		releaseActivity();
+	}
+}
+
+export async function mutateCourses(raw: unknown): Promise<CoursesView> {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
 		throw new CourseInputError("Invalid course action.");
 	}
 	const record = raw as Record<string, unknown>;
+	if (record.action === "remove-file") return removeCourseFile(record);
 	if (record.action === "rescan") {
 		const id = typeof record.id === "string" ? record.id.trim() : "";
 		if (!id) throw new CourseInputError("Course ID must be a non-empty string.");
@@ -194,6 +246,18 @@ export function mutateCourses(raw: unknown): CoursesView {
 			action = { ...action, path: expandFolder(action.path) };
 		} catch {
 			// Relative or invalid paths stay unchanged so applyCourseAction reports not excluded.
+		}
+	}
+
+	if (action.action === "include-file" && pendingCourseFileRemovals().has(action.path)) {
+		throw new CourseInputError("Wait for this file to finish being removed.");
+	}
+	if (action.action === "remove-folder" || action.action === "delete") {
+		const { id } = action;
+		const folderId = action.action === "remove-folder" ? action.folderId : undefined;
+		if ([...pendingCourseFileRemovals().values()].some((removal) =>
+			removal.courseId === id && (folderId === undefined || removal.folderId === folderId))) {
+			throw new CourseInputError("Wait for the file removal to finish.");
 		}
 	}
 

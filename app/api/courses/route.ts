@@ -12,7 +12,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
 	try {
-		return Response.json(mutateCourses(await readCourseRequest(request)));
+		return Response.json(await mutateCourses(await readCourseRequest(request)));
 	} catch (error) {
 		if (error instanceof CourseInputError) return Response.json({ error: error.message }, { status: 400 });
 		if (error instanceof DataDirectoryBusyError) return Response.json({ error: error.message }, { status: 409 });

@@ -614,6 +614,13 @@ describe("CoursePanelDialog & DeleteCourseDialog", () => {
 		assert.equal((document.querySelector('[data-testid="course-rescan"]') as HTMLButtonElement).disabled, true);
 		const states = [...document.querySelectorAll('[data-testid="course-file-state"]')].map((e) => e.textContent);
 		assert.deepEqual(states, ["Queued", "Extracting…", "Extracted", "Failed"]);
+		const fileActions = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="course-file-remove"]')];
+		assert.deepEqual(fileActions.map((button) => button.textContent), [
+			"Remove from queue", "Stop and remove", "Remove source", "Remove source",
+		]);
+		await act(async () => { fileActions[0]!.click(); });
+		assert.deepEqual(posts.at(-1), { action: "remove-file", id: "crs_cv", folderId: "cfld_1", path: "/notes/cv/w1.md" });
+
 		assert.match(document.querySelector('[data-testid="course-file-error"]')!.textContent!, /OCR not supported yet/);
 
 		// Rename

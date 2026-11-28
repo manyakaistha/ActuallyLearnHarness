@@ -613,6 +613,35 @@ function runAuditor(
 	});
 }
 
+export async function withGraphAuditLock<T>(critical: () => T | Promise<T>, signal?: AbortSignal): Promise<T> {
+	const g = globalThis as typeof globalThis & LhExtractionGlobal;
+	const lock = (g.__lhAuditLock ??= { tail: Promise.resolve() });
+	const prev = lock.tail;
+	let release!: () => void;
+	lock.tail = new Promise<void>((resolve) => (release = resolve));
+	let onAbort: (() => void) | undefined;
+	const aborted = new Promise<never>((_, reject) => {
+		if (!signal) return;
+		onAbort = () => {
+			const err = new Error("extraction aborted while waiting for the audit gate");
+			err.name = "AbortError";
+			reject(err);
+		};
+		if (signal.aborted) onAbort();
+		else signal.addEventListener("abort", onAbort, { once: true });
+	});
+	try {
+		await Promise.race([prev, aborted]);
+		signal?.throwIfAborted(); // aborted exactly at handoff
+		return await critical();
+	} finally {
+		if (onAbort && signal && !signal.aborted) signal.removeEventListener("abort", onAbort);
+		// A cancelled waiter leaves promptly, but may not release its chain
+		// link before its predecessor: successors still owe that earlier hold.
+		void prev.then(release, release);
+	}
+}
+
 // ─── the pipeline status registry ─────────────────────────────────────────────
 
 /** The pipeline phases, in order — what the home status endpoint shows.
@@ -759,6 +788,7 @@ export interface NotesImportInput {
 	 *  source id hashes `"course:" + absolutePath` while `filePath` carries
 	 *  the readable `<folder>/<rel>` label). */
 	sourceId?: string;
+	signal?: AbortSignal;
 }
 
 /** A notes import did not finish. Earlier graph writes and billed usage are
@@ -898,33 +928,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	 *  successors never hang). */
 	async function withAuditLock<T>(jobKey: string, kind: "chat" | "notes", label: string | undefined, critical: () => Promise<T>): Promise<T> {
 		setPhase(jobKey, "waiting", kind, label);
-		const g = globalThis as typeof globalThis & LhExtractionGlobal;
-		const lock = (g.__lhAuditLock ??= { tail: Promise.resolve() });
-		const prev = lock.tail;
-		let release!: () => void;
-		lock.tail = new Promise<void>((resolve) => (release = resolve));
-		const signal = runningExtractions.get(jobKey)?.controller.signal;
-		let onAbort: (() => void) | undefined;
-		const aborted = new Promise<never>((_, reject) => {
-			if (!signal) return;
-			onAbort = () => {
-				const err = new Error("extraction aborted while waiting for the audit gate");
-				err.name = "AbortError";
-				reject(err);
-			};
-			if (signal.aborted) onAbort();
-			else signal.addEventListener("abort", onAbort, { once: true });
-		});
-		try {
-			await Promise.race([prev, aborted]);
-			signal?.throwIfAborted(); // aborted exactly at handoff
-			return await critical();
-		} finally {
-			if (onAbort && signal && !signal.aborted) signal.removeEventListener("abort", onAbort);
-			// A cancelled waiter leaves promptly, but may not release its chain
-			// link before its predecessor: successors still owe that earlier hold.
-			void prev.then(release, release);
-		}
+		return withGraphAuditLock(critical, runningExtractions.get(jobKey)?.controller.signal);
 	}
 
 	async function extract(
@@ -1307,7 +1311,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	// The notes auditor is the SAME identity-linker as the chat one (one
 	// schema now that attribution is gone) — audit() above, verbatim.
 
-	async function runNotesExtraction(input: { id: string; filePath: string; text: string; importedAt: string }): Promise<EmissionStats> {
+	async function runNotesExtraction(input: { id: string; filePath: string; text: string; importedAt: string; signal?: AbortSignal }): Promise<EmissionStats> {
 		const { id } = input;
 		// importNotes owns the source exclusion, including metadata and cleanup.
 		const t0 = performance.now();
@@ -1336,6 +1340,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// the file actually chunked.
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
 			for (const [chunkIndex, chunk] of chunks.entries()) {
+				input.signal?.throwIfAborted();
 				const part = chunks.length > 1 ? { i: chunkIndex + 1, n: chunks.length } : undefined;
 				// Keep the actual signal after runJob tears down its registry row:
 				// usage persistence can throw and mask the body's AbortError.
@@ -1354,6 +1359,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							return withAuditLock(jobKey, "notes", input.filePath, async () => {
 								setPhase(jobKey, "auditing", "notes", input.filePath, part);
 								const auditResult = await audit(jobKey, input.id, findings);
+								input.signal?.throwIfAborted();
 								setPhase(jobKey, "merging", "notes", input.filePath, part);
 								const merged = mergeFindings(
 									id,
