@@ -4,6 +4,7 @@ const path = require("node:path");
 const { createRequire, registerHooks } = require("node:module");
 const { pathToFileURL } = require("node:url");
 const { PROVIDERS, fileStore, validateCredential, safeHttps, failure } = require("./subscription-store.cjs");
+const { discoverCopilotModels } = require("./copilot-catalog.cjs");
 
 const LABELS = { "github-copilot": "GitHub Copilot", xai: "Grok" };
 const APIS = new Set(["openai-responses", "openai-completions", "anthropic-messages"]);
@@ -52,6 +53,8 @@ function createSubscriptions(options) {
 	const entries = new Map(PROVIDERS.map((providerId) => [providerId, {
 		providerId, state: { version: 1, allowBackgroundUse: true }, disk: options.stores?.[providerId] ?? fileStore(path.join(options.directory, `${providerId}-credentials.json`), providerId),
 		epoch: 0, authorityRevision: 0, revision: 0, tail: Promise.resolve(), fatal: false, blocked: false, ready: false, error: undefined, authFailed: false, attempt: null, catalog: [], endpoint: null,
+		discovered: [], discoveryConnectionId: null, discoveryAt: 0, discovery: null,
+		autoSession: null, autoPending: null, autoRetryAt: 0,
 	}]));
 	const entryFor = (id) => { const entry = entries.get(id); if (!entry) throw failure("unavailable"); return entry; };
 	function serialized(entry, fn) { const result = entry.tail.then(fn); entry.tail = result.catch(() => {}); return result; }
@@ -72,9 +75,14 @@ function createSubscriptions(options) {
 	function changed(entry) { entry.revision++; try { options.onChange?.(snapshotNow()); } catch { /* observer cannot break credential writes */ } }
 	function catalog(entry) {
 		let models = entry.provider?.getModels().filter((model) => APIS.has(model.api)) ?? [];
+		if (entry.discoveryConnectionId === entry.state.connectionId) models = [...models, ...entry.discovered];
 		if (!entry.state.credential) models = [];
 		else if (entry.providerId === "github-copilot" && !Array.isArray(entry.state.credential.availableModelIds)) models = [];
 		else if (entry.provider?.filterModels) models = [...entry.provider.filterModels(models, entry.state.credential)];
+		if (entry.providerId === "github-copilot" && autoSessionCurrent(entry)) {
+			const selected = entry.autoSession.model;
+			models.push({ ...selected, id: "copilot-auto", name: "Copilot Auto", copilotAccountModel: true, copilotAutoModelId: selected.id, copilotAutoModelName: selected.name });
+		}
 		if (JSON.stringify(models) !== JSON.stringify(entry.catalog)) { entry.catalog = models; entry.authorityRevision++; }
 	}
 	async function updateEndpoint(entry) {
@@ -89,6 +97,9 @@ function createSubscriptions(options) {
 	function storageFailed(entry) { entry.fatal = true; entry.blocked = true; entry.epoch++; entry.error = MESSAGES.storage; changed(entry); }
 	async function save(entry, state) {
 		try { await entry.disk.write(state); } catch { storageFailed(entry); throw failure("storage"); }
+		if (entry.state.connectionId !== state.connectionId || entry.state.credential?.access !== state.credential?.access) {
+			entry.autoSession = null; entry.autoRetryAt = 0;
+		}
 		entry.state = clone(state);
 		try { await updateEndpoint(entry); catalog(entry); } catch { storageFailed(entry); throw failure("storage"); }
 		changed(entry);
@@ -190,7 +201,7 @@ function createSubscriptions(options) {
 		const connectionId = entry.state.connectionId, epoch = entry.epoch;
 		const unchanged = () => connectionId === entry.state.connectionId && epoch === entry.epoch && !entry.blocked && !closed && !paused;
 		try {
-			const model = modelId === undefined ? entry.providerId : entry.provider.getModels().find((m) => m.id === modelId);
+			const model = modelId === undefined ? entry.providerId : entry.catalog.find((m) => m.id === modelId);
 			if (!model) throw failure("stale");
 			const resolved = await entry.models.getAuth(model);
 			if (!unchanged()) throw failure("stale");
@@ -205,15 +216,80 @@ function createSubscriptions(options) {
 			throw failure(entry.fatal ? "storage" : error?.code === "stale" ? "stale" : "refresh");
 		}
 	}
+	async function discoverAccountModels(entry, force = false) {
+		const ids = entry.state.credential?.availableModelIds;
+		if (!force && (!Array.isArray(ids) || !ids.some((id) => !entry.provider.getModels().some((model) => model.id === id)))) return;
+		if (entry.discovery) return entry.discovery;
+		if (entry.discoveryConnectionId === entry.state.connectionId && Date.now() - entry.discoveryAt < 60_000) return;
+		const connectionId = entry.state.connectionId, epoch = entry.epoch;
+		entry.discovery = (async () => {
+			const auth = await resolveAuth(entry);
+			const response = await (options.fetch ?? globalThis.fetch)(`${auth.baseUrl}/models`, {
+				headers: { ...entry.provider.getModels()[0]?.headers, ...auth.headers, Authorization: `Bearer ${auth.apiKey}`, "X-GitHub-Api-Version": "2026-06-01" },
+				redirect: "error", signal: AbortSignal.timeout(10_000),
+			});
+			if (!response.ok) throw failure("unavailable");
+			const text = await response.text();
+			if (text.length > 2_000_000) throw failure("unavailable");
+			const discovered = discoverCopilotModels(JSON.parse(text), entry.provider.getModels(), auth.baseUrl);
+			if (closed || paused || entry.state.connectionId !== connectionId || entry.epoch !== epoch) return;
+			entry.discovered = discovered; entry.discoveryConnectionId = connectionId; entry.discoveryAt = Date.now();
+			catalog(entry); changed(entry);
+		})().finally(() => { entry.discovery = null; });
+		return entry.discovery;
+	}
+	function autoSessionCurrent(entry) {
+		const session = entry.autoSession;
+		return !!session && !!entry.state.credential && session.connectionId === entry.state.connectionId && session.epoch === entry.epoch && session.access === entry.state.credential.access && session.expiresAt > Date.now();
+	}
+	async function prepareCopilotAuto(entry) {
+		if (autoSessionCurrent(entry) && entry.autoSession.expiresAt - Date.now() > 60_000) return;
+		if (entry.autoPending) return entry.autoPending;
+		if (Date.now() < entry.autoRetryAt) throw failure("unavailable");
+		entry.autoPending = (async () => {
+			const auth = await resolveAuth(entry);
+			const connectionId = entry.state.connectionId, epoch = entry.epoch, access = entry.state.credential.access;
+			const response = await (options.fetch ?? globalThis.fetch)(new URL("/models/session", auth.baseUrl ?? entry.endpoint).href, {
+				method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+				headers: { ...entry.provider.getModels()[0]?.headers, ...auth.headers, Authorization: `Bearer ${auth.apiKey}`, "Content-Type": "application/json", "X-GitHub-Api-Version": "2026-06-01" },
+				body: JSON.stringify({ auto_mode: { model_hints: ["auto"] } }),
+			});
+			if (!response.ok) throw failure("unavailable");
+			const text = await response.text();
+			if (text.length > 2_000_000) throw failure("unavailable");
+			const session = JSON.parse(text);
+			if (typeof session.session_token !== "string" || !session.session_token || session.session_token.length > 32768 || /[\r\n]/.test(session.session_token) || !Number.isFinite(session.expires_at) || session.expires_at * 1000 <= Date.now() + 60_000 || !Array.isArray(session.available_models) || session.available_models.length > 500 || !session.available_models.every((id) => typeof id === "string")) throw failure("unavailable");
+			let candidates = [...entry.provider.getModels(), ...(entry.discoveryConnectionId === connectionId ? entry.discovered : [])];
+			if (!session.available_models.some((id) => candidates.some((model) => model.id === id))) {
+				await discoverAccountModels(entry, true);
+				candidates = [...entry.provider.getModels(), ...(entry.discoveryConnectionId === connectionId ? entry.discovered : [])];
+			}
+			// Match GitHub's Auto default: the first authorized model for which
+			// this client has a supported transport. Never use a manual pin here.
+			const selectedId = session.available_models.find((id) => candidates.some((model) => model.id === id && APIS.has(model.api)));
+			const model = candidates.find((model) => model.id === selectedId);
+			if (!model) throw failure("unavailable");
+			if (closed || paused || entry.state.connectionId !== connectionId || entry.epoch !== epoch || entry.state.credential?.access !== access) throw failure("stale");
+			entry.autoSession = { token: session.session_token, expiresAt: session.expires_at * 1000, connectionId, epoch, access, model: clone(model) };
+			entry.autoRetryAt = 0; catalog(entry); changed(entry);
+		})().catch((error) => { entry.autoRetryAt = Date.now() + 30_000; throw error; }).finally(() => { entry.autoPending = null; });
+		return entry.autoPending;
+	}
 	return {
 		ready,
-		async snapshot({ refreshCopilot = false } = {}) {
+		async snapshot({ refreshCopilot = false, prepareAuto = false } = {}) {
 			await ready;
 			const entry = entryFor("github-copilot");
 			if (refreshCopilot && statusOf(entry).connected) {
 				// Copilot renews account model availability with its OAuth token.
 				// Publish that change before chat captures the catalog revision.
 				try { await resolveAuth(entry); } catch { /* Report the resulting owner status in the snapshot. */ }
+			}
+			if (statusOf(entry).connected) {
+				try { await discoverAccountModels(entry); } catch { /* Keep the last account-scoped catalog; OAuth status remains independent. */ }
+				if (prepareAuto) {
+					try { await prepareCopilotAuto(entry); } catch { /* Auto availability is independent of manual model access. */ }
+				}
 			}
 			return snapshotNow();
 		},
@@ -236,9 +312,15 @@ function createSubscriptions(options) {
 			await ready; const entry = entryFor(scope?.providerId);
 			if (!current(entry, scope)) throw failure("stale");
 			if (background && !entry.state.allowBackgroundUse) throw failure("background");
-			const auth = await resolveAuth(entry, scope.selectedModelId);
+			const auto = entry.providerId === "github-copilot" && scope.selectedModelId === "copilot-auto";
+			if (auto) await prepareCopilotAuto(entry);
+			const auth = await resolveAuth(entry, auto ? undefined : scope.selectedModelId);
 			if (!current(entry, scope)) throw failure("stale");
 			if (background && !entry.state.allowBackgroundUse) throw failure("background");
+			if (auto) {
+				if (!autoSessionCurrent(entry)) throw failure("stale");
+				auth.headers = { ...auth.headers, "Copilot-Session-Token": entry.autoSession.token, "X-GitHub-Api-Version": "2026-06-01" };
+			}
 			return { scope: clone(scope), auth: clone(auth) };
 		},
 		async retry(providerId) {

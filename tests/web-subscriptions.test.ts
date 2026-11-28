@@ -24,6 +24,9 @@ const { refreshConnectionCatalog } = await import("../src/server/model-catalog.t
 const model = piModels().getModels("openai").find((entry) => entry.api === "openai-responses")!;
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input) => {
+	if (String(input).endsWith("/models/session")) return new Response(null, { status: 404 });
+	if (String(input) === "https://api.github.com/copilot_internal/v2/token") return Response.json({ token: "tid=fixture;proxy-ep=proxy.individual.githubcopilot.com;", expires_at: Math.floor(Date.now() / 1000) + 3600 });
+	if (String(input) === "https://api.individual.githubcopilot.com/models") return Response.json({ data: [{ id: copilot.id, model_picker_enabled: true, policy: { state: "enabled" } }] });
 	assert.equal(String(input), "https://api.openai.com/v1/models", "unexpected network request forbidden");
 	return Response.json({ models: [{ slug: model.id, display_name: "Fixture ChatGPT", visibility: "list" }] });
 };
@@ -62,13 +65,18 @@ test("Copilot chat refreshes the account catalog before admitting the selected m
 		body: JSON.stringify({ chatId: selected.id, input: { type: "text", text: "Hello" } }),
 	}));
 	const token = "tid=renewed-fixture;proxy-ep=proxy.individual.githubcopilot.com;";
-	const now = Date.now();
+	// The initial catalog now prepares Auto and can renew OAuth. Expire that
+	// token again so this test still proves chat's admission-time refresh.
+	const now = Date.now() + 3600_000;
+	let clockNow = now;
+	const clock = t.mock.method(Date, "now", () => clockNow);
 	let modelIds = [copilot.id, other.id], refreshes = 0, dispatches = 0;
 	const savedFetch = globalThis.fetch;
 	t.after(() => { globalThis.fetch = savedFetch; });
 	globalThis.fetch = async (input, init) => {
 		const request = new Request(input, init);
 		const url = new URL(request.url);
+		if (url.pathname === "/models/session") return new Response(null, { status: 404 });
 		if (url.href === "https://api.github.com/copilot_internal/v2/token") {
 			refreshes++;
 			return Response.json({ token, expires_at: Math.floor(Date.now() / 1000) + 3600 });
@@ -103,7 +111,7 @@ test("Copilot chat refreshes the account catalog before admitting the selected m
 	assert(native.nativeSubscriptionModel(provider, other.id));
 
 	modelIds = [other.id];
-	const clock = t.mock.method(Date, "now", () => now + 3600_000);
+	clockNow = now + 3600_000;
 	try {
 		const removed = await submit();
 		assert.equal(removed.status, 503);

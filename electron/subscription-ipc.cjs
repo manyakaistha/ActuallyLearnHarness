@@ -10,7 +10,7 @@ function attachSubscriptionChild(child, controller) {
 		try {
 			if (!controller || !["snapshot", "lease"].includes(op)) throw new Error();
 			if (op === "lease" && (typeof message.background !== "boolean" || !validScope(message.scope))) throw new Error();
-			const value = op === "snapshot" ? await controller.snapshot({ refreshCopilot: message.refreshCopilot === true }) : await controller.lease(message.scope, message.background);
+			const value = op === "snapshot" ? await controller.snapshot({ refreshCopilot: message.refreshCopilot === true, prepareAuto: true }) : await controller.lease(message.scope, message.background);
 			send({ channel: "lh:subscriptions", id, op, ok: true, value });
 		} catch (error) { send({ channel: "lh:subscriptions", id, op, ok: false, error: publicError(error) }); }
 	};

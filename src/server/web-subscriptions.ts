@@ -112,7 +112,7 @@ export async function webSubscriptionRequest<T>(channel: Channel, op: string, fi
 		else if (op === "lease" && typeof fields.background === "boolean") value = await owner.chatgpt.lease(fields.background, fields);
 		else throw new Error("Invalid private operation.");
 	} else {
-		if (op === "snapshot") value = await owner.native.snapshot({ refreshCopilot: fields.refreshCopilot === true });
+		if (op === "snapshot") value = await owner.native.snapshot({ refreshCopilot: fields.refreshCopilot === true, prepareAuto: true });
 		else if (op === "lease" && typeof fields.background === "boolean") value = await owner.native.lease(fields.scope, fields.background);
 		else throw new Error("Invalid private operation.");
 	}
