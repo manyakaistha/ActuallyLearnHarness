@@ -111,7 +111,7 @@ test("Copilot chat refreshes the account catalog before admitting the selected m
 		assert.equal(refreshes, 2);
 		assert.equal(dispatches, 1);
 		assert.deepEqual(stores.chatStore.getChat(selected.id)!.messages, messages);
-		assert.equal(stores.chatStore.getChat(selected.id)!.settings.model?.id, copilot.id);
+		assert.equal(stores.chatStore.getChat(selected.id)!.settings?.model?.id, copilot.id);
 	} finally { clock.mock.restore(); }
 });
 
