@@ -190,7 +190,7 @@ function createSubscriptions(options) {
 		const connectionId = entry.state.connectionId, epoch = entry.epoch;
 		const unchanged = () => connectionId === entry.state.connectionId && epoch === entry.epoch && !entry.blocked && !closed && !paused;
 		try {
-			const model = entry.provider.getModels().find((m) => m.id === modelId);
+			const model = modelId === undefined ? entry.providerId : entry.provider.getModels().find((m) => m.id === modelId);
 			if (!model) throw failure("stale");
 			const resolved = await entry.models.getAuth(model);
 			if (!unchanged()) throw failure("stale");
@@ -207,7 +207,16 @@ function createSubscriptions(options) {
 	}
 	return {
 		ready,
-		async snapshot() { await ready; return snapshotNow(); },
+		async snapshot({ refreshCopilot = false } = {}) {
+			await ready;
+			const entry = entryFor("github-copilot");
+			if (refreshCopilot && statusOf(entry).connected) {
+				// Copilot renews account model availability with its OAuth token.
+				// Publish that change before chat captures the catalog revision.
+				try { await resolveAuth(entry); } catch { /* Report the resulting owner status in the snapshot. */ }
+			}
+			return snapshotNow();
+		},
 		async status() { await ready; return snapshotNow().statuses; },
 		login, consent, cancel,
 		async respond(providerId, attemptId, promptId, value) {

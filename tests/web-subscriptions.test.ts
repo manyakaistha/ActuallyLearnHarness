@@ -27,10 +27,10 @@ globalThis.fetch = async (input) => {
 	assert.equal(String(input), "https://api.openai.com/v1/models", "unexpected network request forbidden");
 	return Response.json({ models: [{ slug: model.id, display_name: "Fixture ChatGPT", visibility: "list" }] });
 };
-const copilot = githubCopilotProvider().getModels()[0]!;
+const copilot = githubCopilotProvider().getModels().find((entry) => entry.id === "claude-haiku-4.5")!;
 const credentials = (id: string): OAuthCredential => ({ type: "oauth", access: id === "xai" ? "fixture-xai-access" : "tid=fixture;proxy-ep=proxy.individual.githubcopilot.com;", refresh: "fixture-refresh", expires: Date.now() + 3600000, ...(id === "github-copilot" ? { availableModelIds: [copilot.id] } : {}) });
 await fs.writeFile(path.join(directory, "chatgpt-credentials.json"), JSON.stringify({ version: 1, hostId: "fixture-host", allowBackgroundUse: true, activeId: "fixture-account", registrations: [{ id: "fixture-account", clientId: "oaiapp_fixture", issuer: "https://auth.openai.com", subject: "fixture-subject", email: "fixture@example.invalid", tokens: { accessToken: "fixture-chatgpt-access", refreshToken: "fixture-chatgpt-refresh", idToken: "fixture-id-token", scopes: SCOPES, expiresAt: Date.now() + 3600000 } }] }), { mode: 0o600 });
-for (const id of ["github-copilot", "xai"]) await fs.writeFile(path.join(directory, `${id}-credentials.json`), JSON.stringify({ version: 1, allowBackgroundUse: true, connectionId: "00000000-0000-4000-8000-000000000001", credential: credentials(id) }), { mode: 0o600 });
+for (const id of ["github-copilot", "xai"]) await fs.writeFile(path.join(directory, `${id}-credentials.json`), JSON.stringify({ version: 1, allowBackgroundUse: true, connectionId: "00000000-0000-4000-8000-000000000001", credential: id === "github-copilot" ? { ...credentials(id), expires: 0 } : credentials(id) }), { mode: 0o600 });
 function request(command?: Record<string, unknown>, origin = "http://192.168.1.10:3000") {
 	return new Request(`${origin}/api/subscriptions`, { method: command ? "POST" : "GET", headers: { host: new URL(origin).host, origin, "sec-fetch-site": "same-origin", "x-learnharness-subscriptions": "1", "content-type": "application/json" }, ...(command ? { body: JSON.stringify(command) } : {}) });
 }
@@ -47,6 +47,72 @@ test("ordinary web restores configured sibling credentials, private runtime leas
 	const publicState = await response.text();
 	for (const secret of ["fixture-chatgpt-access", "fixture-chatgpt-refresh", "fixture-id-token", "fixture-xai-access", "fixture-refresh"]) assert(!publicState.includes(secret));
 	assert(publicState.includes("fixture@example.invalid"));
+});
+
+test("Copilot chat refreshes the account catalog before admitting the selected model", async (t) => {
+	const { POST } = await import("../app/api/chat/route.ts");
+	const { GET: streamTurn } = await import("../app/api/chats/[id]/stream/route.ts");
+	const { stores } = await import("../src/server/stores.ts");
+	const provider = "github-copilot-subscription";
+	const other = githubCopilotProvider().getModels().find((entry) => entry.id !== copilot.id)!;
+	const selected = stores.chatStore.createChat("Copilot catalog refresh");
+	stores.chatStore.saveSettings(selected.id, { model: { provider, id: copilot.id } });
+	const submit = () => POST(new Request("http://localhost:3000/api/chat", {
+		method: "POST", headers: { "content-type": "application/json" },
+		body: JSON.stringify({ chatId: selected.id, input: { type: "text", text: "Hello" } }),
+	}));
+	const token = "tid=renewed-fixture;proxy-ep=proxy.individual.githubcopilot.com;";
+	const now = Date.now();
+	let modelIds = [copilot.id, other.id], refreshes = 0, dispatches = 0;
+	const savedFetch = globalThis.fetch;
+	t.after(() => { globalThis.fetch = savedFetch; });
+	globalThis.fetch = async (input, init) => {
+		const request = new Request(input, init);
+		const url = new URL(request.url);
+		if (url.href === "https://api.github.com/copilot_internal/v2/token") {
+			refreshes++;
+			return Response.json({ token, expires_at: Math.floor(Date.now() / 1000) + 3600 });
+		}
+		assert.equal(url.origin, "https://api.individual.githubcopilot.com");
+		assert.equal(request.headers.get("authorization"), `Bearer ${token}`);
+		if (url.pathname === "/models") {
+			return Response.json({ data: modelIds.map((id) => ({ id, model_picker_enabled: true, policy: { state: "enabled" } })) });
+		}
+		assert.equal(url.pathname, "/v1/messages");
+		assert.equal((await request.json()).model, copilot.id);
+		dispatches++;
+		const events = [
+			{ type: "message_start", message: { id: "msg_fixture", type: "message", role: "assistant", model: copilot.id, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 8, output_tokens: 0 } } },
+			{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+			{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hello from Copilot" } },
+			{ type: "content_block_stop", index: 0 },
+			{ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 4 } },
+			{ type: "message_stop" },
+		];
+		return new Response(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+	};
+	const first = await submit();
+	assert.equal(first.status, 200);
+	const stream = await streamTurn(new Request(`http://localhost:3000/api/chats/${selected.id}/stream`), { params: Promise.resolve({ id: selected.id }) });
+	assert.equal(stream.status, 200);
+	await stream.text();
+	assert.equal(refreshes, 1);
+	assert.equal(dispatches, 1);
+	const messages = stores.chatStore.getChat(selected.id)!.messages;
+	assert.match(JSON.stringify(messages), /Hello from Copilot/);
+	assert(native.nativeSubscriptionModel(provider, other.id));
+
+	modelIds = [other.id];
+	const clock = t.mock.method(Date, "now", () => now + 3600_000);
+	try {
+		const removed = await submit();
+		assert.equal(removed.status, 503);
+		assert.match(await removed.text(), /selected GitHub Copilot model or connection is unavailable/);
+		assert.equal(refreshes, 2);
+		assert.equal(dispatches, 1);
+		assert.deepEqual(stores.chatStore.getChat(selected.id)!.messages, messages);
+		assert.equal(stores.chatStore.getChat(selected.id)!.settings.model?.id, copilot.id);
+	} finally { clock.mock.restore(); }
 });
 
 test("web background OFF immediately aborts background streams, retains foreground and rejects private background leases", async () => {
