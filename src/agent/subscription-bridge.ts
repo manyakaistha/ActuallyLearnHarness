@@ -87,10 +87,10 @@ export function subscriptionRequest<T>(op: "snapshot" | "lease", fields: Record<
 		});
 	});
 }
-export async function refreshSubscriptionModels(): Promise<void> {
+export async function refreshSubscriptionModels(refreshCopilot = false): Promise<void> {
 	const state = bridge();
 	if (!runtimeConnected()) { invalidate(state); return; }
-	try { accept(state, await subscriptionRequest<NativeSubscriptionSnapshot>("snapshot")); }
+	try { accept(state, await subscriptionRequest<NativeSubscriptionSnapshot>("snapshot", { refreshCopilot })); }
 	catch { invalidate(state); notify(state); }
 }
 export function nativeSubscriptionStatus(providerId: NativeSubscriptionProviderId): NativeSubscriptionStatus | undefined { return bridge().statuses.get(providerId); }
