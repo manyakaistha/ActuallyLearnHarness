@@ -9,7 +9,7 @@ function anchorOf(message: LhViewMessage): string {
 export interface ProgressSection {
 	id: string;
 	title: string;
-	state: "covered" | "current" | "remaining";
+	state: "covered" | "current" | "remaining" | "skipped";
 	messageId?: string;
 }
 export interface SessionProgress {
@@ -22,12 +22,26 @@ export interface SessionProgress {
 
 /** Coverage describes transcript checkpoints, never estimated mastery or message counts.
  * Only main-session messages belong here; side conversations have their own history. */
-export function sessionProgress(kind: string | undefined, tree: PlanTree | null | undefined, messages: readonly LhViewMessage[], busy = false): SessionProgress {
+export function sessionProgress(kind: string | undefined, tree: PlanTree | null | undefined, messages: readonly LhViewMessage[], busy = false, practiceTarget?: number): SessionProgress {
 	if (kind === "notes") {
 		const sections: ProgressSection[] = [];
-		for (const message of messages) for (const part of message.parts) {
-			if (message.role !== "assistant" || part.type !== "text" || typeof part.text !== "string") continue;
-			for (const match of part.text.matchAll(/^#{1,3}\s+(.+)$/gm)) sections.push({ id: `${message.id}-${sections.length}`, title: match[1]!, state: busy ? "current" : "covered", messageId: anchorOf(message) });
+		for (const message of messages) {
+			let fence: {char: string; length: number} | null = null;
+			for (const part of message.parts) {
+				if (message.role !== "assistant" || part.type !== "text" || typeof part.text !== "string") continue;
+				for (const line of part.text.split("\n")) {
+					const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+					if (marker) {
+						const run = marker[1]!;
+						if (!fence) fence = {char: run[0]!, length: run.length};
+						else if (fence.char === run[0] && run.length >= fence.length && marker[2]!.trim() === "") fence = null;
+						continue;
+					}
+					if (fence) continue;
+					const heading = line.match(/^ {0,3}#{1,3}\s+(.+?)\s*#*\s*$/);
+					if (heading) sections.push({id: `${message.id}-${sections.length}`, title: heading[1]!, state: busy ? "current" : "covered", messageId: anchorOf(message)});
+				}
+			}
 		}
 		const total = sections.length;
 		return { label: total ? `${total} sections · ${busy ? "Generating…" : "Complete"}` : "Preparing notes…", covered: busy ? 0 : total, total, percent: total && !busy ? 100 : undefined, sections };
@@ -35,14 +49,21 @@ export function sessionProgress(kind: string | undefined, tree: PlanTree | null 
 	if (kind === "practice") {
 		const sections: ProgressSection[] = [];
 		for (const message of messages) for (const part of message.parts) {
-			if ((part.type === "tool-problem" || part.pluginProblem) && (part.state === "output-available" || part.state === "input-available") && typeof part.toolCallId === "string") sections.push({ id: part.toolCallId, title: `Problem ${sections.length + 1}`, state: "current", messageId: anchorOf(message) });
+			if ((part.type === "tool-problem" || part.pluginProblem) && (part.state === "output-available" || part.state === "input-available") && typeof part.toolCallId === "string" && !sections.some(s => s.id === part.toolCallId)) sections.push({ id: part.toolCallId, title: `Problem ${sections.length + 1}`, state: "current", messageId: anchorOf(message) });
 			if (part.type === "tool-conclude" && part.state === "output-available" && (part.output as { ok?: boolean } | undefined)?.ok !== false) {
+				// The practice protocol permits one active problem at a time. A
+				// conclusion only settles that active, acknowledged pose; failed or
+				// dangling conclusions never reach output-available.
 				const active = sections.findLast(s => s.state === "current");
-				if (active) active.state = "covered";
+				if (active) active.state = (part.input as { outcome?: unknown } | undefined)?.outcome === "dismissed" ? "skipped" : "covered";
 			}
 		}
 		const covered = sections.filter(s => s.state === "covered").length;
-		return { label: sections.length ? `${covered} / ${sections.length} problems completed` : "Preparing practice…", covered, total: sections.length, percent: sections.length ? Math.round(covered / sections.length * 100) : undefined, sections };
+		const settled = covered + sections.filter(s => s.state === "skipped").length;
+		const target = Number.isInteger(practiceTarget) && practiceTarget! >= 1 && practiceTarget! <= 100 ? practiceTarget! : undefined;
+		const total = target ?? sections.length;
+		while (sections.length < total) sections.push({ id: `remaining-${sections.length + 1}`, title: `Problem ${sections.length + 1}`, state: "remaining" });
+		return { label: total ? `${covered} / ${total} problems completed${settled > covered ? ` · ${settled - covered} skipped` : ""}` : "Preparing practice…", covered, total, percent: total ? Math.min(100, Math.round(settled / total * 100)) : undefined, sections };
 	}
 	if (!tree?.nodes.length) return { label: "Planning topics…", covered: 0, total: 0, sections: [] };
 	const statuses = derivePlanStatuses(tree, messages);

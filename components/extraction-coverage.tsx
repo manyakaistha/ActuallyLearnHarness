@@ -85,17 +85,20 @@ export async function fetchGraphRead(): Promise<GraphRead | null> {
  *  run is already in flight) — returns "running" so the caller flips to the
  *  optimistic/running state instead of an error. Returns false only on a
  *  real failure, where the caller reverts. */
-async function requestExtract(chatId: string): Promise<boolean> {
+async function requestExtract(chatId: string): Promise<string | null> {
 	try {
 		const res = await fetch("/api/graph/coverage/extract", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ chatId }),
 		});
-		if (!res.ok) return false;
-		return true; // 202 started, or 409 already-running — both "running"
+		if (!res.ok) {
+			const body = await res.json().catch(() => ({})) as {error?: string};
+			return body.error ?? "Could not start extraction. Please retry.";
+		}
+		return null;
 	} catch {
-		return false;
+		return "Could not reach the server. Please retry.";
 	}
 }
 
@@ -113,6 +116,7 @@ async function requestExtract(chatId: string): Promise<boolean> {
 export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 	const refreshActivity = useActivity().refresh;
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
+	const [requestError, setRequestError] = useState<string | null>(null);
 	const [extracting, setExtracting] = useState(false); // optimistic until the server says running
 	const lastUncoveredRef = useRef<number | null>(null);
 
@@ -154,18 +158,19 @@ export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 	if (coverage === null) return null;
 
 	const onExtract = async () => {
+		setRequestError(null);
 		setExtracting(true);
 		// The dock's start-site nudge (the 202 registers the run before the
 		// response; a 409 means one is already in flight) — refresh so the
 		// run surfaces at once either way.
 		refreshActivity();
-		const started = await requestExtract(chatId);
-		if (!started) setExtracting(false);
+		const error = await requestExtract(chatId);
+		if (error) { setRequestError(error); setExtracting(false); }
 		void load();
 	};
 	return (
 		<CoverageMenuBody
-			coverage={coverage}
+			coverage={requestError ? {...coverage, error: requestError} : coverage}
 			extracting={extracting}
 			onExtract={() => void onExtract()}
 		/>

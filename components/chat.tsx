@@ -3,7 +3,7 @@
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
-import { useCourseAttachTarget } from "@/components/courses";
+import { useCourseAttachTarget, useCourses } from "@/components/courses";
 import { usePlugins } from "./plugins";
 import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } from "./plugin-submission-runner";
 import { submissionImages, type BuiltinSubmissionCapture, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
@@ -296,6 +296,7 @@ export function Chat({
 	initiallyCompacting = false,
 	initialConfigured = false,
 	kind = "teach",
+	practiceTarget,
 }: {
 	chatId: string;
 	title: string;
@@ -306,6 +307,7 @@ export function Chat({
 	 *  renders no phase chip (no probe→teach arc applies) and a Practice
 	 *  tag rides the header instead. */
 	kind?: "teach" | "practice" | "notes";
+	practiceTarget?: number;
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
@@ -334,6 +336,7 @@ export function Chat({
 	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, messages, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
 	useCourseAttachTarget({ kind: "chat", chatId });
+	const coursesContext = useCourses();
 
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
@@ -1776,12 +1779,12 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionProgress progress={sessionProgress(kind, planTree, messages, busy)} onSkip={sendAllowed ? title => { void prepareText(`Skip ahead to ${title}.`); } : undefined} />
+				<SessionProgress progress={sessionProgress(kind, planTree, messages, busy, practiceTarget)} onSkip={sendAllowed ? title => { void prepareText(`Skip ahead to ${title}.`); } : undefined} />
 				{kind === "notes" && <div className="flex shrink-0 flex-wrap gap-3 border-b border-border/50 px-4 py-1.5 text-xs">
 					<button type="button" disabled={!sendAllowed || busy} onClick={() => { void prepareText("Go deeper on the most important concept in these notes, with a worked example."); }} className="text-primary disabled:opacity-40">Go deeper</button>
-					<button type="button" disabled={busy || !messages.length} onClick={() => {
+					<button type="button" disabled={busy || !messages.length || !coursesContext.loaded} onClick={() => {
 						const notes = messages.flatMap(m => m.role === "assistant" ? m.parts.filter(p => p.type === "text").map(p => p.text) : []).join("\n\n").slice(0, 24000);
-						void notesPracticeStarter.current.start({ kind: "practice", title: `Quiz me on these revision notes about ${titleText}:\n\n${notes}` }, fetch).then(href => router.push(href)).catch(() => setPreparationError("Could not start practice. Please try again."));
+						void notesPracticeStarter.current.start({ kind: "practice", courseId: coursesContext.membership[chatId] ?? null, title: `Quiz me on these revision notes about ${titleText}:\n\n${notes}` }, fetch).then(href => router.push(href)).catch(() => setPreparationError("Could not start practice. Please try again."));
 					}} className="text-primary disabled:opacity-40">Quiz me on this</button>
 					<a href={`/api/chats/${encodeURIComponent(chatId)}/markdown`} download className="text-primary">Export Markdown</a>
 				</div>}

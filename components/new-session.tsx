@@ -52,6 +52,7 @@ export async function startDraftSession(
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
 	courseId?: string | null,
+	practiceTarget = 5,
 ): Promise<string | null> {
 	const t = text.trim();
 	if (!t) return null;
@@ -62,7 +63,7 @@ export async function startDraftSession(
 	// [id] name: statement lines, target validation's truth set).
 	return starter.start(
 		mode === "practice"
-			? { title: t, kind: "practice", ...coursePart, ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
+			? { title: t, kind: "practice", practiceTarget, ...coursePart, ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
 			: { title: t, ...(mode === "notes" ? { kind: "notes" as const } : {}), ...coursePart },
 		fetchLike,
 		settingsIdentity,
@@ -252,6 +253,7 @@ export function NewSession({ initialConfigured, mode: initialMode = "teach" }: {
 	const router = useRouter();
 	const [mode, setMode] = useState(initialMode);
 	const [density, setDensity] = useState("Structured Summary");
+	const [practiceTarget, setPracticeTarget] = useState(5);
 	const { filter, activeCourseId, revision, refresh: refreshCourses, mutate: mutateCourses } = useCourses();
 	const courseQuery = courseQueryParam(filter);
 	const [text, setText] = useState("");
@@ -377,6 +379,7 @@ export function NewSession({ initialConfigured, mode: initialMode = "teach" }: {
 					starterRef.current,
 					JSON.stringify(catalog?.slots.strong),
 					activeCourseId,
+					practiceTarget,
 				);
 				if (!target) {
 					startingRef.current = false;
@@ -402,7 +405,7 @@ export function NewSession({ initialConfigured, mode: initialMode = "teach" }: {
 				else setStartError(true);
 			}
 		})();
-	}, [router, configured, zeroKeys, catalog, mode, density, activeCourseId, refreshCourses, mutateCourses]);
+	}, [router, configured, zeroKeys, catalog, mode, density, practiceTarget, activeCourseId, refreshCourses, mutateCourses]);
 
 	return (
 		<>
@@ -410,6 +413,7 @@ export function NewSession({ initialConfigured, mode: initialMode = "teach" }: {
                 <label className="text-sm">Session <select aria-label="Session mode" value={mode} onChange={e => setMode(e.target.value as typeof mode)} className="rounded-md border bg-background p-1">
                   <option value="teach">Teach</option><option value="practice">Practice</option><option value="notes">Quick Notes</option>
                 </select></label>
+                {mode === "practice" && <label className="text-sm">Problems <input aria-label="Practice target" type="number" min={1} max={100} value={practiceTarget} onChange={e => setPracticeTarget(Math.min(100, Math.max(1, Number(e.target.value) || 1)))} className="w-16 rounded-md border bg-background p-1" /></label>}
                 {mode === "notes" && <select aria-label="Notes density" value={density} onChange={e => setDensity(e.target.value)} className="rounded-md border bg-background p-1 text-sm">
                   <option>Cheat Sheet</option><option>Structured Summary</option><option>Exam Cram</option>
                 </select>}

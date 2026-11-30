@@ -8,6 +8,7 @@ import { subscriptionLabel } from "@/src/core";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
+import { SearchMenuList } from "@/components/settings/search-menu-list";
 import { composeSlotModel } from "@/components/settings/agent-section";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -223,6 +224,25 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		[chatId, models, save, saveChat],
 	);
 
+	// Only reconcile a selection observed in a previous catalog. Unknown legacy
+	// records and temporarily empty catalogs must remain untouched.
+	const lastValidSelection = useRef<string | undefined>(undefined);
+	const attemptedFallback = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!catalog?.models.length || !effectiveProvider || !effectiveId) return;
+		const key = `${effectiveProvider}:${effectiveId}`;
+		if (catalog.models.some((m) => m.provider === effectiveProvider && m.id === effectiveId)) {
+			lastValidSelection.current = key;
+			attemptedFallback.current = undefined;
+			return;
+		}
+		if (lastValidSelection.current !== key || attemptedFallback.current === key) return;
+		const fallback = modelForProvider(catalog.models, effectiveProvider, remembered.current[effectiveProvider]) ?? catalog.models[0];
+		if (!fallback) return;
+		attemptedFallback.current = key;
+		apply(fallback.provider, fallback.id, populateLevel(storedLevel, fallback.supportedLevels));
+	}, [catalog, effectiveProvider, effectiveId, storedLevel, apply]);
+
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
 	// universal command convention); Shift+Tab cycles the thinking level
 	// up the ladder (wrapping) — the owner's replacement for browser
@@ -286,11 +306,22 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					{effectiveProvider ? subscriptionLabel(`${effectiveProvider}:`) ?? effectiveProvider : "Provider"}
 				</ModelPickerPill>
 				{open === "provider" && <MenuShell anchorRef={containerRef} testid="provider-menu" preferredSide="up" onClose={() => { setOpen(null); return "closed"; }} menuClass="flex w-64 flex-col gap-1 rounded-xl border bg-card p-2 text-xs shadow-xl">
-					{availableModelProviders(catalog?.models ?? []).map((provider) => <button type="button" key={provider} className="rounded-lg px-2 py-2 text-left hover:bg-muted" onClick={() => {
-						if (effectiveProvider && effectiveId) remembered.current[effectiveProvider] = effectiveId;
-						const model = modelForProvider(catalog?.models ?? [], provider, remembered.current[provider]);
-						if (model) pickModel(model);
-					}}>{subscriptionLabel(`${provider}:`) ?? provider} ({providerModels(catalog?.models ?? [], provider).length})</button>)}
+					<SearchMenuList
+						items={catalog ? availableModelProviders(catalog.models) : undefined}
+						itemKey={(provider) => provider}
+						searchTerms={(provider) => [provider, subscriptionLabel(`${provider}:`) ?? provider]}
+						isSelected={(provider) => provider === effectiveProvider}
+						onPick={(provider) => {
+							if (effectiveProvider && effectiveId) remembered.current[effectiveProvider] = effectiveId;
+							const model = modelForProvider(catalog?.models ?? [], provider, remembered.current[provider]);
+							if (model) pickModel(model);
+						}}
+						renderItem={(provider) => <span>{subscriptionLabel(`${provider}:`) ?? provider} ({providerModels(catalog?.models ?? [], provider).length} models)</span>}
+						searchTestid="provider-search" listTestid="provider-list"
+						optionTestid={(provider) => `provider-option-${provider.replace(/[^a-z0-9-]/gi, "_")}`}
+						placeholder="Search providers…" ariaLabel="Search providers"
+						loading="Loading providers…" empty="No providers available."
+					/>
 					{catalog?.models.length === 0 && <button type="button" onClick={() => { setOpen(null); settingsDialog.open("keys"); }} className="p-2 underline">Settings → Providers</button>}
 					{error && <div role="alert">{error}</div>}
 				</MenuShell>}
@@ -303,7 +334,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 						data-testid="stats-model"
 						onClick={() => openMenu("model")}
 						aria-expanded={open === "model"}
-					>{effectiveId ? prettyModel(effectiveId) : "—"}</ModelPickerPill>
+					>{effectiveId ? prettyModel(effectiveId) : "—"}{catalog && effectiveId && !entry ? " (unavailable)" : ""}</ModelPickerPill>
 				</Hint>
 				<Hint
 					// "Thinking" + its real shortcut via the registry (owner interlude
@@ -336,13 +367,13 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 						{error && <div className="mb-1.5 text-destructive">{error}</div>}
 						<ModelMenuList
 							models={catalog?.models}
-							providerFilter={entry?.provider ?? availableModelProviders(catalog?.models ?? [])[0]}
+							providerFilter={entry?.provider ?? (effectiveId ? undefined : availableModelProviders(catalog?.models ?? [])[0])}
 							effectiveId={effectiveId}
 							effectiveProvider={effectiveProvider}
 							onPick={pickModel}
 							footer={
 								catalog && catalog.models.length === 0
-									? "No models — add a provider key in Keys"
+									? "No models — connect a provider in Settings → Providers"
 									: chatId
 										? "This session's model"
 										: "Strong tier — the default for new sessions"

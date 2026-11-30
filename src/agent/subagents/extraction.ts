@@ -816,7 +816,7 @@ export class NotesImportError extends Error {
 export interface ExtractionPipeline {
 	/** Extract + audit + merge ONE chat. Single-flight per chat; resolves to
 	 *  the merger's append stats (or throws — no checkpoint on failure). */
-	runExtraction(chatId: string): Promise<EmissionStats>;
+	runExtraction(chatId: string, options?: { shouldContinue?: () => boolean }): Promise<EmissionStats>;
 	resumeExtraction(chatId: string): Promise<EmissionStats>;
 	/** The format-agnostic front door (2026-09-13): run the same pipeline
 	 *  over ONE raw notes file. The source id is deterministic per file
@@ -1116,7 +1116,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return stats;
 	}
 
-	async function performExtraction(chatId: string): Promise<EmissionStats> {
+	async function performExtraction(chatId: string, options?: { shouldContinue?: () => boolean }): Promise<EmissionStats> {
 		assertDataStoreWritable();
 		if (inFlight.has(chatId)) return { nodes: 0, chains: 0 };
 		inFlight.add(chatId);
@@ -1163,6 +1163,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// siblings keep merging.
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
 			for (const [batchIndex, batch] of batches.entries()) {
+				if (options?.shouldContinue && !options.shouldContinue()) break;
 				const part = batches.length > 1 ? { i: batchIndex + 1, n: batches.length } : undefined;
 				try {
 					settled.push({
@@ -1225,7 +1226,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 						}),
 					});
 				} catch (err) {
-					extractionErrors.set(chatId, String(err));
+					if (!(err instanceof Error && err.name === "AbortError")) extractionErrors.set(chatId, String(err));
 					settled.push({ status: "rejected", reason: err });
 					// A source-wide abort (user abort / session deletion)
 					// ends the WHOLE run: later batches would mint fresh,
@@ -1456,10 +1457,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 
 	const active = extractionState.__lhExtractionPromises ??= new Map<string, Promise<EmissionStats>>();
 	const resumes = extractionState.__lhExtractionResumes ??= new Map<string, Promise<EmissionStats>>();
-	function runExtraction(chatId: string): Promise<EmissionStats> {
+	function runExtraction(chatId: string, options?: { shouldContinue?: () => boolean }): Promise<EmissionStats> {
 		const previous = active.get(chatId);
 		if (previous) return Promise.resolve({ nodes: 0, chains: 0 });
-		const run = performExtraction(chatId).finally(() => active.delete(chatId));
+		const run = performExtraction(chatId, options).finally(() => active.delete(chatId));
 		active.set(chatId, run);
 		return run;
 	}

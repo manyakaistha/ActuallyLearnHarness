@@ -22,7 +22,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown; courseId?: unknown };
+	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown; courseId?: unknown; practiceTarget?: unknown };
 	let courseId: string | null = null;
 	let courseState: ReturnType<typeof stores.courseStore.read> | null = null;
 	if (body.courseId !== undefined && body.courseId !== null) {
@@ -39,7 +39,10 @@ export async function POST(req: Request) {
 	// Practice sessions (owner, 2026-10-04): kind "practice" marks the
 	// record — the practice agent + its tools from turn 1, no extraction.
 	const kind = body.kind === "practice" || body.kind === "notes" ? body.kind : undefined;
-	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
+	if (body.practiceTarget !== undefined && (kind !== "practice" || typeof body.practiceTarget !== "number" || !Number.isInteger(body.practiceTarget) || body.practiceTarget < 1 || body.practiceTarget > 100)) {
+		return Response.json({ error: "Practice target must be an integer from 1 to 100 for a practice session." }, { status: 400 });
+	}
+	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind, body.practiceTarget as number | undefined);
 	if (courseId && courseState) {
 		const next = applyCourseAction(courseState, { action: "assign", sourceId: chat.id, courseId }, { id: "", at: new Date().toISOString() });
 		stores.courseStore.write(next);
