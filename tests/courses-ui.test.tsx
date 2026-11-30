@@ -824,12 +824,15 @@ describe("New sessions carry active courseId", () => {
 		const starter = new SessionStarter();
 		await startDraftSession("Learn VLA", f, undefined, undefined, starter, undefined, "crs_vla");
 		await startDraftSession("Learn VLA", f, undefined, undefined, starter, undefined, null);
-		await startDraftSession("Practice CV", f, "practice", undefined, new SessionStarter(), undefined, "crs_cv");
+		const practiceStarter = new SessionStarter();
+		await startDraftSession("Practice CV", f, "practice", undefined, practiceStarter, undefined, "crs_cv");
+		await startDraftSession("Practice CV", f, "practice", undefined, practiceStarter, undefined, "crs_cv", 8);
 
 		assert.deepEqual(bodies, [
 			{ title: "Learn VLA", courseId: "crs_vla" },
 			{ title: "Learn VLA", courseId: null },
-			{ title: "Practice CV", kind: "practice", courseId: "crs_cv" },
+			{ title: "Practice CV", kind: "practice", courseId: "crs_cv", practiceTarget: 5 },
+			{ title: "Practice CV", kind: "practice", courseId: "crs_cv", practiceTarget: 8 },
 		]);
 	});
 });
