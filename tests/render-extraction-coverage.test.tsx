@@ -109,8 +109,8 @@ describe("CoverageMenuBody — the context-menu block", () => {
 			<CoverageMenuBody coverage={coverage()} extracting={false} onExtract={() => {}} />,
 		);
 		assert.ok(html.includes('data-testid="ctx-coverage"'), "the block carries its testid");
-		assert.match(html, /2k tok uncovered/, "the unit is typed out — tok (owner refinement round)");
-		assert.match(html, /5 messages unextracted/);
+		assert.match(html, /messages covered/);
+		assert.match(html, /Paused/);
 		assert.ok(html.includes('data-testid="ctx-extract"'), "the Extract affordance");
 		assert.ok(!html.includes('disabled=""'), "an uncovered session can extract (the disabled: utilities alone don't count)");
 	});
@@ -123,7 +123,7 @@ describe("CoverageMenuBody — the context-menu block", () => {
 				onExtract={() => {}}
 			/>,
 		);
-		assert.match(html, /fully extracted/);
+		assert.match(html, /Up to date/);
 		assert.ok(html.includes("disabled"), "nothing to run — the button rests");
 	});
 
@@ -132,9 +132,9 @@ describe("CoverageMenuBody — the context-menu block", () => {
 			<CoverageMenuBody coverage={coverage({ running: true })} extracting={false} onExtract={() => {}} />,
 		);
 		assert.ok(html.includes('data-testid="ctx-coverage-running"'));
-		assert.match(html, /extracting…/);
-		assert.ok(html.includes(">Running</button>"), "the affordance reads Running while in flight");
-		assert.ok(html.includes("disabled"), "no double-fire");
+		assert.match(html, /Extracting \(/);
+		assert.ok(html.includes(">Restart Extraction</button>"), "the affordance reads Running while in flight");
+		assert.ok(!html.includes('disabled=""'), "running extraction can be restarted");
 	});
 
 	it("optimistic (click-pending, server not yet saying running): same running shape", () => {
@@ -142,7 +142,7 @@ describe("CoverageMenuBody — the context-menu block", () => {
 			<CoverageMenuBody coverage={coverage()} extracting onExtract={() => {}} />,
 		);
 		assert.ok(html.includes('data-testid="ctx-coverage-running"'), "the optimistic state shows at once");
-		assert.match(html, />Running</);
+		assert.match(html, />Restart Extraction</);
 	});
 });
 
@@ -193,6 +193,6 @@ describe("CoverageRingDetail — the popover's exact numbers", () => {
 			<CoverageRingDetail coverage={coverage({ running: true })} chunkTokens={4096} />,
 		);
 		assert.ok(html.includes('data-testid="coverage-ring-running"'));
-		assert.match(html, /extracting…/);
+		assert.match(html, /Extracting \(/);
 	});
 });

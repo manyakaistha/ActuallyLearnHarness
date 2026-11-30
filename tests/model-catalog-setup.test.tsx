@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { SetupDialog } from "../components/setup-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { ModelMenuList } from "../components/settings/model-menu.tsx";
 import { AgentSection } from "../components/settings/agent-section.tsx";
 import { providerKeyLabel, classifyKeys } from "../components/settings/keys-section.tsx";
 import { useModelCatalog } from "../components/model-catalog.ts";
@@ -374,4 +375,19 @@ test("OpenCode's saved shared credential names both Pi providers without changin
 	assert.equal(providerKeyLabel("OPENCODE_API_KEY", [...providers].reverse()), "OpenCode (Zen / Go)");
 	assert.equal(providerKeyLabel("FIXTURE_KEY", [provider]), "Fixture");
 	assert.equal(classifyKeys([{ id: "OPENCODE_API_KEY", info: null, present: true, masked: "…fake", source: "file", shadowedByEnv: false }], providers).addable.length, 0);
+});
+
+
+test("provider tabs isolate model rows and commit the selected provider model", async () => {
+	let picked: ModelCatalogEntry | undefined;
+	const other = { ...b, provider: "second-provider", id: "other-model" };
+	await render(<ModelMenuList models={[a, other]} effectiveProvider={a.provider} effectiveId={a.id} onPick={(model) => { picked = model; }} />);
+	assert.ok(document.querySelector('[data-testid="model-option-vendor_model_free"]'));
+	assert.equal(document.querySelector('[data-testid="model-option-other-model"]'), null);
+	const provider = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Model providers"] button')].find((button) => button.textContent?.includes("second-provider"));
+	assert.ok(provider);
+	await act(async () => provider.click());
+	assert.equal(document.querySelector('[data-testid="model-option-vendor_model_free"]'), null);
+	await click("model-option-other-model");
+	assert.equal(picked?.provider, "second-provider");
 });

@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { createFauxCore, fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+
+const data = mkdtempSync(path.join(os.tmpdir(), "lh-quick-notes-"));
+process.env.LH_DATA_DIR = data;
+process.env.LH_AUTH_FILE = path.join(data, "auth.json");
+const { chatStore } = await import("../src/store/chats.ts");
+const { createNotesAgent } = await import("../src/agent/teacher-agent.ts");
+const { sessionMarkdown } = await import("../src/core/session-markdown.ts");
+const { newUserMessage } = await import("../src/core/native-messages.ts");
+const { POST } = await import("../app/api/chats/route.ts");
+const { GET: exportMarkdown } = await import("../app/api/chats/[id]/markdown/route.ts");
+
+test("notes creation, immediate generation, follow-up and clean export; legacy kinds remain intact", async () => {
+ const res = await POST(new Request("http://localhost/api/chats", { method: "POST", body: JSON.stringify({ title: "Vectors", kind: "notes" }) }));
+ assert.equal(res.status, 200);
+ const { id } = await res.json();
+ assert.equal(chatStore.getChat(id)?.kind, "notes");
+ assert.equal(chatStore.listChats().find(c => c.id === id)?.kind, "notes");
+ const legacy = chatStore.createChat("Legacy");
+ assert.equal(chatStore.listChats().find(c => c.id === legacy.id)?.kind, "teach");
+ const practice = chatStore.createChat("Practice", "practice");
+ assert.equal(chatStore.getChat(practice.id)?.kind, "practice");
+ const sheet = "## Dot product\n\n$u \\cdot v$\n\n```mermaid\ngraph LR\nA-->B\n```\n\n```python\nprint(1)\n```\n\n## Rapid recap\n- Combine components\n- Check dimensions\n- Check signs";
+ const faux = createFauxCore({});
+ faux.setResponses([fauxAssistantMessage([fauxText(sheet)]), fauxAssistantMessage([fauxText("A scalar is a single number.")])]);
+ const agent = createNotesAgent({ chatId: id, chatStore, jobStore: {} as never, spawn: () => {}, searchAvailable: () => false }, { chatId: id, engine: { model: faux.getModel(), streamFn: faux.streamSimple } });
+ assert.match(agent.state.systemPrompt, /Immediately answer/);
+ assert.match(agent.state.systemPrompt, /bounded offset\/limit/);
+ assert.ok(!agent.state.tools.some(t => ["quiz", "ask_user_question", "probe_done", "plan_init"].includes(t.name)));
+ await agent.prompt("Vectors, Cheat Sheet");
+ assert.ok(agent.state.messages.some(m => m.role === "assistant"));
+ await agent.prompt("What is a scalar?");
+ const messages = agent.state.messages.map((m, i) => ({ ...m, id: `notes_${i}` }));
+ chatStore.saveMessages(id, messages as unknown as import("../src/core/native-messages.ts").LhMessage[]);
+ const exported = await exportMarkdown(new Request(`http://localhost/api/chats/${id}/markdown`), { params: Promise.resolve({ id }) });
+ const markdown = await exported.text();
+ assert.ok(markdown.includes(sheet));
+ assert.match(markdown, /A scalar is a single number/);
+ assert.doesNotMatch(markdown, /### (Teacher|Learner)/);
+ assert.equal(sessionMarkdown([newUserMessage("topic")], { notes: true }), "");
+});

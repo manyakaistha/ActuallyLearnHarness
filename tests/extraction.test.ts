@@ -963,6 +963,21 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		assert.equal(abortExtraction(chatId), false);
 	});
 
+	it("resume deduplicates concurrent clicks and preserves checkpointed graph writes", async () => {
+		const { chatId } = fixtureChat();
+		const ledgers = memoryLedgers();
+		const pipeline = createExtractionPipeline({chatStore, graphStore: ledgers,
+			extractor: submitModel("submit_findings", FINDINGS), auditor: submitModel("submit_review", {links: []})});
+		await pipeline.runExtraction(chatId);
+		const before = getGraph(ledgers);
+		const first = pipeline.resumeExtraction(chatId);
+		const second = pipeline.resumeExtraction(chatId);
+		assert.equal(first, second);
+		assert.deepEqual(await first, {nodes: 0, chains: 0});
+		assert.deepEqual(getGraph(ledgers), before);
+		assert.equal(coverageOf(chatStore.getChat(chatId)!.messages, ledgers.readCoverage(), chatId).uncoveredCount, 0);
+	});
+
 	it("is single-flight per chat — a concurrent second run is a no-op", async () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();
