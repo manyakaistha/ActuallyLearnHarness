@@ -106,3 +106,15 @@ describe("POST /api/chats — the birth stamp", () => {
 		assert.equal(secondRecord.settings?.model?.id, "gpt-6-luna");
 	});
 });
+
+it("practice creation persists its default and explicit target and rejects invalid values", async () => {
+ const create = (body: object) => POST(new Request("http://test/api/chats", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}));
+ for (const [target, expected] of [[undefined, 5], [8, 8]] as const) {
+  const response = await create({title: "Practice", kind: "practice", ...(target === undefined ? {} : {practiceTarget: target})});
+  assert.equal(response.status, 200);
+  const {id} = await response.json() as {id: string};
+  assert.equal(chatStore.getChat(id)?.practiceTarget, expected);
+ }
+ for (const target of [0, 101, 1.5, "5", null]) assert.equal((await create({kind: "practice", practiceTarget: target})).status, 400);
+ assert.equal((await create({practiceTarget: 5})).status, 400);
+});

@@ -1819,6 +1819,17 @@ function chunkyChat() {
 }
 
 describe("the chunked pipeline (extraction coverage)", () => {
+	it("automatic extraction pauses between chunks and resumes persisted coverage", async () => {
+		const {chatId} = chunkyChat();
+		const ledgers = memoryLedgers();
+		const pipeline = createExtractionPipeline({chatStore, graphStore: ledgers,
+			extractor: fauxEngine([findingsStep(), findingsStep()]), auditor: fauxEngine([passThroughAuditStep(), passThroughAuditStep()])});
+		let checks = 0;
+		await pipeline.runExtraction(chatId, {shouldContinue: () => ++checks === 1});
+		assert.equal(coverageOf(chatStore.getChat(chatId)!.messages, ledgers.readCoverage(), chatId).coveredCount, 3);
+		await pipeline.resumeExtraction(chatId);
+		assert.equal(coverageOf(chatStore.getChat(chatId)!.messages, ledgers.readCoverage(), chatId).coveredCount, 5);
+	});
 	it("extracts uncovered messages in token-budgeted batches, checkpoints coverage per batch, and no-ops once covered", async () => {
 		const { chatId, record } = chunkyChat();
 		const ledgers = memoryLedgers();

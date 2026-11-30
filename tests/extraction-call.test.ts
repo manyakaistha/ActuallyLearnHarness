@@ -30,3 +30,10 @@ test('auto extraction is opt in and survives settings parser/resolution', () => 
 	if (parsed.ok) assert.equal(resolveSettings({ version: 1, graph: parsed.settings }).graph.autoExtract, true);
 	assert.equal(parseGraphSettingsBody({ autoExtract: 'yes' }).ok, false);
 });
+test('structured rate limits retry while exhausted quotas stop immediately', async () => {
+ let calls = 0;
+ assert.equal(await extractionCall(async () => { if (++calls === 1) throw Object.assign(new Error('busy'), {status: 429}); return 'ok'; }, undefined, 100, 2), 'ok');
+ calls = 0;
+ await assert.rejects(extractionCall(async () => { calls++; throw new Error('429 insufficient_quota'); }), /quota/);
+ assert.equal(calls, 1);
+});

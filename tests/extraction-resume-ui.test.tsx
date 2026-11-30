@@ -26,6 +26,12 @@ test("resume keeps polling through delayed registration and surfaces failure", a
   await act(async () => { poll!(); });
   assert.match(dom.document.body.textContent!, /background use disabled/);
   assert.equal(button.hasAttribute("disabled"), false, "failure restores one-click retry");
+  globalThis.fetch = async (input) => String(input).includes("/coverage/extract")
+   ? Response.json({error: "Wait for the active turn to finish before extracting"}, {status: 409})
+   : Response.json({coverage});
+  await act(async () => { button.click(); });
+  assert.match(dom.document.body.textContent!, /Wait for the active turn/);
+  assert.equal(button.hasAttribute("disabled"), false);
  } finally {
   await act(async () => root.unmount());
   Object.assign(globalThis, saved);

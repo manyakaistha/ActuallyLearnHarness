@@ -59,3 +59,36 @@ test("real native practice pose and conclude project into counted progress", () 
  assert.equal(progress.percent, 100);
  assert.ok(progress.sections[0]?.messageId);
 });
+test("notes ignores code headings, nested short fences and resets unclosed fences for followups", () => {
+ const messages: LhViewMessage[] = [
+ {id: "notes", role: "assistant", parts: [{type: "text", text: "## Actual\n````md\n## Example heading\n```\n## Still code\n````\n## Recap"}]},
+ {id: "broken", role: "assistant", parts: [{type: "text", text: "```\n## Unclosed example"}]},
+ {id: "followup", role: "assistant", parts: [{type: "text", text: "## Clarification"}]},
+ ];
+ assert.deepEqual(sessionProgress("notes", null, messages).sections.map(s => s.title), ["Actual", "Recap", "Clarification"]);
+});
+test("dismissed practice is skipped rather than counted as learner completion", () => {
+ const progress = sessionProgress("practice", null, [{id: "practice", role: "assistant", parts: [
+ {type: "tool-problem", toolCallId: "problem", state: "input-available", input: {}},
+ {type: "tool-conclude", toolCallId: "conclusion", state: "output-available", input: {outcome: "dismissed"}, output: {ok: true}},
+ ]}]);
+ assert.equal(progress.covered, 0);
+ assert.equal(progress.sections[0]?.state, "skipped");
+ assert.match(progress.label, /1 skipped/);
+});
+
+test("practice target counts actual outcomes and fills remaining places", () => {
+ const messages: LhViewMessage[] = [{id: "m", role: "assistant", parts: [
+  {type: "tool-problem", toolCallId: "p1", state: "output-available", input: {}},
+  {type: "tool-conclude", toolCallId: "c1", state: "output-available", output: {ok: true}},
+  {type: "tool-problem", toolCallId: "p2", state: "output-available", input: {}},
+  {type: "tool-conclude", toolCallId: "c2", state: "output-available", input: {outcome: "dismissed"}, output: {ok: true}},
+  {type: "tool-problem", toolCallId: "p3", state: "input-available", input: {}},
+ ]}];
+ const progress = sessionProgress("practice", null, messages, false, 5);
+ assert.equal(progress.total, 5);
+ assert.equal(progress.covered, 1);
+ assert.equal(progress.percent, 40);
+ assert.deepEqual(progress.sections.map(s => s.state), ["covered", "skipped", "current", "remaining", "remaining"]);
+ assert.equal(sessionProgress("practice", null, messages).total, 3);
+});
