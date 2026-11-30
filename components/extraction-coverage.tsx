@@ -39,6 +39,7 @@ export interface SessionCoverage {
 	coveredTokens: number;
 	uncoveredTokens: number;
 	running: boolean;
+	error?: string;
 	lastFoldedAt: string | null;
 }
 
@@ -91,7 +92,7 @@ async function requestExtract(chatId: string): Promise<boolean> {
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ chatId }),
 		});
-		if (!res.ok && res.status !== 409) return false;
+		if (!res.ok) return false;
 		return true; // 202 started, or 409 already-running — both "running"
 	} catch {
 		return false;
@@ -121,7 +122,7 @@ export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 		// The optimistic state stands down once the server says running, or
 		// once the fold moved coverage (the run finished).
 		if (
-			next.running ||
+			next.running || next.error ||
 			(lastUncoveredRef.current !== null && next.uncoveredTokens !== lastUncoveredRef.current)
 		) {
 			setExtracting(false);
@@ -191,17 +192,17 @@ export function CoverageMenuBody({
 			{busy ? (
 				<span className="flex items-center gap-1.5 text-muted-foreground" data-testid="ctx-coverage-running">
 					<span className="size-1.5 animate-pulse rounded-full bg-foreground/70" aria-hidden />
-					extracting…
+					Extracting ({coverage.coveredCount}/{coverage.totalMessages})…
 				</span>
 			) : complete ? (
-				<span className="text-muted-foreground">fully extracted</span>
+				<span className="text-muted-foreground">Up to date ({coverage.coveredCount}/{coverage.totalMessages})</span>
 			) : (
 				<span className="flex flex-col">
 					<span className="tabular-nums text-foreground">
-						{formatTokens(coverage.uncoveredTokens)} tok uncovered
+						{coverage.coveredCount}/{coverage.totalMessages} messages covered
 					</span>
 					<span className="tabular-nums text-muted-foreground">
-						{coverage.uncoveredCount} message{coverage.uncoveredCount === 1 ? "" : "s"} unextracted
+						{coverage.error ? `Failed: ${coverage.error}` : "Paused — resume remaining messages"}
 					</span>
 				</span>
 			)}
@@ -209,10 +210,10 @@ export function CoverageMenuBody({
 				type="button"
 				data-testid="ctx-extract"
 				onClick={onExtract}
-				disabled={busy || complete}
+				disabled={extracting || complete}
 				className="flex items-center justify-center rounded-lg border px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent"
 			>
-				{busy ? "Running" : "Extract"}
+				{busy ? "Restart Extraction" : "Resume Extraction"}
 			</button>
 		</div>
 	);
@@ -402,7 +403,7 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 				{coverage.running && (
 					<div className="flex justify-between gap-2" data-testid="coverage-ring-running">
 						<span>Status</span>
-						<span className="text-card-foreground">extracting…</span>
+						<span className="text-card-foreground">Extracting ({coverage.coveredCount}/{coverage.totalMessages})…</span>
 					</div>
 				)}
 			</div>

@@ -38,7 +38,7 @@ export async function POST(req: Request) {
 	const title = typeof body.title === "string" ? body.title : "";
 	// Practice sessions (owner, 2026-10-04): kind "practice" marks the
 	// record — the practice agent + its tools from turn 1, no extraction.
-	const kind = body.kind === "practice" ? ("practice" as const) : undefined;
+	const kind = body.kind === "practice" || body.kind === "notes" ? body.kind : undefined;
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
 	if (courseId && courseState) {
 		const next = applyCourseAction(courseState, { action: "assign", sourceId: chat.id, courseId }, { id: "", at: new Date().toISOString() });

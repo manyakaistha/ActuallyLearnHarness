@@ -1,4 +1,4 @@
-import { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
+import { abortExtraction, extractionStatuses, extractionErrors } from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
@@ -178,6 +178,7 @@ export interface SessionCoverage {
 	uncoveredTokens: number;
 	/** True while a chat-kind extraction run is registered for this session. */
 	running: boolean;
+	error?: string;
 	/** ISO of the newest fold in this session's coverage rows; null before any. */
 	lastFoldedAt: string | null;
 }
@@ -197,12 +198,13 @@ export function sessionCoverage(chatId: string): SessionCoverage | null {
 		if (lastFoldedAt === null || entry.foldedAt > lastFoldedAt) lastFoldedAt = entry.foldedAt;
 	}
 	return {
-		totalMessages: cov.slots.length,
+		totalMessages: cov.coveredCount + cov.uncoveredCount,
 		coveredCount: cov.coveredCount,
 		uncoveredCount: cov.uncoveredCount,
 		coveredTokens: cov.coveredTokens,
 		uncoveredTokens: cov.uncoveredTokens,
 		running: extractionStatuses().some((run) => run.kind === "chat" && run.chatId === chatId),
+		error: extractionErrors.get(chatId),
 		lastFoldedAt,
 	};
 }

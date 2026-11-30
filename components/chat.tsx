@@ -103,6 +103,9 @@ import { createPluginSessionActionContext, type PluginSessionViewInput } from "@
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import type { LhViewMessage } from "@/src/core";
+import { SessionStarter } from "@/components/start-session";
+import { SessionProgress } from "@/components/session-progress";
+import { sessionProgress } from "@/src/core";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
@@ -302,7 +305,7 @@ export function Chat({
 	/** The session kind (practice sessions, owner 2026-10-04): practice
 	 *  renders no phase chip (no probe→teach arc applies) and a Practice
 	 *  tag rides the header instead. */
-	kind?: "teach" | "practice";
+	kind?: "teach" | "practice" | "notes";
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
@@ -1086,6 +1089,7 @@ export function Chat({
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
 	const selectionActions = useMemo(() => [citeAction, ...sideActions], [citeAction, sideActions]);
 	const router = useRouter();
+	const notesPracticeStarter = useRef(new SessionStarter());
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
 	const citationActions = useMemo<CitationActions>(() => ({
@@ -1753,10 +1757,10 @@ export function Chat({
 					{/* Practice (owner, 2026-10-04): the coverage ring hides —
 				    practice never extracts, so an ever-filling ring with no
 				    run behind it would lie. */}
-					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+					{kind !== "practice" && kind !== "notes" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
 					{/* Practice sessions: no phase arc — a quiet Practice tag
 					    instead of the phase chip. */}
-					{kind === "practice" ? (
+					{kind === "notes" ? <span className="shrink-0 text-xs font-medium text-muted-foreground">Quick Notes</span> : kind === "practice" ? (
 						<span
 							data-testid="phase-chip"
 							data-phase="practice"
@@ -1772,6 +1776,15 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
+				<SessionProgress progress={sessionProgress(kind, planTree, messages, busy)} onSkip={sendAllowed ? title => { void prepareText(`Skip ahead to ${title}.`); } : undefined} />
+				{kind === "notes" && <div className="flex shrink-0 flex-wrap gap-3 border-b border-border/50 px-4 py-1.5 text-xs">
+					<button type="button" disabled={!sendAllowed || busy} onClick={() => { void prepareText("Go deeper on the most important concept in these notes, with a worked example."); }} className="text-primary disabled:opacity-40">Go deeper</button>
+					<button type="button" disabled={busy || !messages.length} onClick={() => {
+						const notes = messages.flatMap(m => m.role === "assistant" ? m.parts.filter(p => p.type === "text").map(p => p.text) : []).join("\n\n").slice(0, 24000);
+						void notesPracticeStarter.current.start({ kind: "practice", title: `Quiz me on these revision notes about ${titleText}:\n\n${notes}` }, fetch).then(href => router.push(href)).catch(() => setPreparationError("Could not start practice. Please try again."));
+					}} className="text-primary disabled:opacity-40">Quiz me on this</button>
+					<a href={`/api/chats/${encodeURIComponent(chatId)}/markdown`} download className="text-primary">Export Markdown</a>
+				</div>}
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
@@ -1782,7 +1795,7 @@ export function Chat({
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
 									title="New session"
-									description="The teacher will open by probing what you already know."
+									description={kind === "notes" ? "Your revision notes will appear here." : "The teacher will open by probing what you already know."}
 								/>
 							)}
 
@@ -1847,6 +1860,7 @@ export function Chat({
 								</Fragment>
 							) : (
 									<Fragment key={m.id || `m-${mi}`}>
+									<span id={`progress-${m.id}`} aria-hidden className="block scroll-mt-24" />
 									{/* THE INFERRED TEACH SEAM (owner ruling 2026-09-26, the verdict
 									death): teaching begins where the FIRST nodeId-tagged quiz is
 									posed — the fold (phaseTimeline, the same derivation the phase chip

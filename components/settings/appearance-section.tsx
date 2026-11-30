@@ -470,6 +470,9 @@ export function GraphSection({
 			    switch below arrived: off ≠ no graph, off = the graph stops
 			    growing. The testid keeps the old name's shape (row-enabled) so
 			    this stays one rename, not a test re-pin. */}
+			<SettingsRow label="Auto-extract conversations" hint="Resume uncovered teaching conversations after turns settle">
+				<Toggle checked={graph?.autoExtract ?? false} label="auto-extract conversations" onChange={(on) => onSectionChange({ ...graph, autoExtract: on })} />
+			</SettingsRow>
 			<SettingsRow label="Extraction" hint="Off = the graph stops growing" testid="graph-row-enabled">
 				<Toggle
 					checked={graph?.enabled ?? true}

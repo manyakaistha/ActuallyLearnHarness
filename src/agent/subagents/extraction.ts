@@ -1,3 +1,4 @@
+import { extractionCall } from "./extraction-call.ts";
 import { assertDataStoreWritable } from "../../../config.ts";
 import * as crypto from "node:crypto";
 import type { Usage } from "@earendil-works/pi-ai";
@@ -724,6 +725,13 @@ export function hasExtractionsInFlight(): boolean {
 	return runs().inFlight.size > 0 || runs().running.size > 0;
 }
 
+const extractionState = globalThis as typeof globalThis & {
+	__lhExtractionErrors?: Map<string, string>;
+	__lhExtractionPromises?: Map<string, Promise<EmissionStats>>;
+	__lhExtractionResumes?: Map<string, Promise<EmissionStats>>;
+};
+export const extractionErrors = extractionState.__lhExtractionErrors ??= new Map<string, string>();
+
 export function extractionStatuses(): RunningExtraction[] {
 	return [...runs().running.values()].sort((a, b) => a.startedAt - b.startedAt);
 }
@@ -809,6 +817,7 @@ export interface ExtractionPipeline {
 	/** Extract + audit + merge ONE chat. Single-flight per chat; resolves to
 	 *  the merger's append stats (or throws — no checkpoint on failure). */
 	runExtraction(chatId: string): Promise<EmissionStats>;
+	resumeExtraction(chatId: string): Promise<EmissionStats>;
 	/** The format-agnostic front door (2026-09-13): run the same pipeline
 	 *  over ONE raw notes file. The source id is deterministic per file
 	 *  path, so re-importing the same file re-runs extraction against the
@@ -954,18 +963,18 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		);
 		const t0 = performance.now();
 
-		const findings = await runExtractor(
+		const findings = await extractionCall((callSignal) => runExtractor(
 			stageEngine("extractor", deps.extractor),
 			sourceId,
 			prompt,
 			new Set(graph.nodes.map((n) => n.id)),
 			batchIds,
-			signal,
+			callSignal,
 			(usage, model, step, finishReason, tools) => {
 				recordStep(jobKey, "extractor", callUsage(usage), model);
 				console.info(`[extraction] extractor step ${step}: ${finishReason}, tools: ${tools}`);
 			},
-		);
+		), signal);
 		console.info(`[extraction ${jobKey}] extractor done in ${Math.round(performance.now() - t0)}ms`);
 		return findings;
 	}
@@ -987,7 +996,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// IDENTITY-only and never sees the passages, so anchors are useless
 		// to it — they add cognitive load, not signal.
 		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions);
-		const auditResult = await runAuditor(
+		const auditResult = await extractionCall((callSignal) => runAuditor(
 			stageEngine("auditor", deps.auditor),
 			sourceId,
 			`Review these proposed findings against the supplied existing records. matches points from finding ids to candidateIds; candidates contains those records:\n\n` +
@@ -1004,13 +1013,13 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					null,
 					2,
 				)}`,
-			signal,
+			callSignal,
 			(usage, model, step, finishReason, tools) => {
 				recordStep(jobKey, "auditor", callUsage(usage), model);
 				console.info(`[extraction] auditor step ${step}: ${finishReason}, tools: ${tools}`);
 			},
 			review.tools,
-		);
+		), signal);
 		console.info(
 			`[extraction ${jobKey}] audit: ${findings.propositions.length} propositions through, ` +
 				`${auditResult.links.length} linked to existing nodes`,
@@ -1107,11 +1116,12 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return stats;
 	}
 
-	async function runExtraction(chatId: string): Promise<EmissionStats> {
+	async function performExtraction(chatId: string): Promise<EmissionStats> {
 		assertDataStoreWritable();
 		if (inFlight.has(chatId)) return { nodes: 0, chains: 0 };
 		inFlight.add(chatId);
 		const t0 = performance.now();
+		extractionErrors.delete(chatId);
 		// COVERAGE (vision-extraction-coverage.md, 2026-09-15): extract ONLY
 		// what the per-chat coverage ledger doesn't already hold — never the
 		// whole session. Batches are token-budgeted runs of the oldest
@@ -1215,6 +1225,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 						}),
 					});
 				} catch (err) {
+					extractionErrors.set(chatId, String(err));
 					settled.push({ status: "rejected", reason: err });
 					// A source-wide abort (user abort / session deletion)
 					// ends the WHOLE run: later batches would mint fresh,
@@ -1230,6 +1241,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			);
 			return stats;
 		} catch (err) {
+			extractionErrors.set(chatId, String(err));
 			// Pre-fan-out failures only (stage gate, coverage read): aborts
 			// and job-level failures are absorbed at the fan-out site, per
 			// job — merged batches stay covered, partial usage persists per
@@ -1293,17 +1305,17 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				`${digest === "" ? "" : `, digest ${digest.split("\n").length} lines`})`,
 		);
 		const t0 = performance.now();
-		const findings = await runNotesExtractor(
+		const findings = await extractionCall((callSignal) => runNotesExtractor(
 			stageEngine("extractor", deps.extractor),
 			input.id,
 			prompt,
 			new Set(graph.nodes.map((n) => n.id)),
-			signal,
+			callSignal,
 			(usage, model, step, finishReason, tools) => {
 				recordStep(jobKey, "extractor", callUsage(usage), model);
 				console.info(`[extraction] extractor step ${step}: ${finishReason}, tools: ${tools}`);
 			},
-		);
+		), signal);
 		console.info(`[extraction ${jobKey}] notes extractor done in ${Math.round(performance.now() - t0)}ms`);
 		return findings;
 	}
@@ -1442,6 +1454,26 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		}
 	}
 
-	return { runExtraction, importNotes };
+	const active = extractionState.__lhExtractionPromises ??= new Map<string, Promise<EmissionStats>>();
+	const resumes = extractionState.__lhExtractionResumes ??= new Map<string, Promise<EmissionStats>>();
+	function runExtraction(chatId: string): Promise<EmissionStats> {
+		const previous = active.get(chatId);
+		if (previous) return Promise.resolve({ nodes: 0, chains: 0 });
+		const run = performExtraction(chatId).finally(() => active.delete(chatId));
+		active.set(chatId, run);
+		return run;
+	}
+	function resumeExtraction(chatId: string): Promise<EmissionStats> {
+		const previous = resumes.get(chatId);
+		if (previous) return previous;
+		const resume = (async () => {
+			abortExtraction(chatId);
+			await active.get(chatId)?.catch(() => undefined);
+			return runExtraction(chatId);
+		})().finally(() => resumes.delete(chatId));
+		resumes.set(chatId, resume);
+		return resume;
+	}
+	return { runExtraction, resumeExtraction, importNotes };
 }
 

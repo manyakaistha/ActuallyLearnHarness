@@ -47,7 +47,7 @@ const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 export async function startDraftSession(
 	text: string,
 	fetchLike: typeof fetch,
-	mode?: "practice",
+	mode?: "practice" | "notes",
 	picks?: readonly DraftPick[],
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
@@ -63,7 +63,7 @@ export async function startDraftSession(
 	return starter.start(
 		mode === "practice"
 			? { title: t, kind: "practice", ...coursePart, ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
-			: { title: t, ...coursePart },
+			: { title: t, ...(mode === "notes" ? { kind: "notes" as const } : {}), ...coursePart },
 		fetchLike,
 		settingsIdentity,
 	);
@@ -98,7 +98,7 @@ export function DraftShell({
 	/** The practice draft (owner, 2026-10-04): ?mode=practice — the
 	 *  created session carries kind:"practice" and the copy changes
 	 *  (the practice agent opens; no probing). */
-	mode?: "teach" | "practice";
+	mode?: "teach" | "practice" | "notes";
 	/** The first-run CTA (fix wave chunk B): the same "Set up your models"
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
@@ -185,9 +185,9 @@ export function DraftShell({
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
 								<ConversationEmptyState
-									title={mode === "practice" ? "New practice session" : "New session"}
+									title={mode === "notes" ? "Quick revision notes" : mode === "practice" ? "New practice session" : "New session"}
 									description={
-										mode === "practice"
+										mode === "notes" ? "Get a concise study sheet immediately. Attach sources or choose a course for grounded revision." : mode === "practice"
 											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
 											: "The teacher will open by probing what you already know."
 									}
@@ -221,7 +221,7 @@ export function DraftShell({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										placeholder={mode === "notes" ? "What topic should the revision sheet cover?" : mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
 									/>
 								</div>
 								<StatsBar
@@ -248,8 +248,10 @@ export function DraftShell({
 	);
 }
 
-export function NewSession({ initialConfigured, mode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" }) {
+export function NewSession({ initialConfigured, mode: initialMode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" | "notes" }) {
 	const router = useRouter();
+	const [mode, setMode] = useState(initialMode);
+	const [density, setDensity] = useState("Structured Summary");
 	const { filter, activeCourseId, revision, refresh: refreshCourses, mutate: mutateCourses } = useCourses();
 	const courseQuery = courseQueryParam(filter);
 	const [text, setText] = useState("");
@@ -368,9 +370,9 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 			let chatCreated = false;
 			try {
 				const target = await startDraftSession(
-					draft,
+					mode === "notes" ? `${draft}\n\nRevision density: ${density}` : draft,
 					fetch,
-					mode === "practice" ? "practice" : undefined,
+					mode === "practice" || mode === "notes" ? mode : undefined,
 					mode === "practice" ? picksRef.current : undefined,
 					starterRef.current,
 					JSON.stringify(catalog?.slots.strong),
@@ -400,10 +402,18 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				else setStartError(true);
 			}
 		})();
-	}, [router, configured, zeroKeys, catalog, mode, activeCourseId, refreshCourses, mutateCourses]);
+	}, [router, configured, zeroKeys, catalog, mode, density, activeCourseId, refreshCourses, mutateCourses]);
 
 	return (
 		<>
+			<div className="fixed left-1/2 top-16 z-20 flex -translate-x-1/2 flex-wrap gap-2 rounded-xl bg-background/95 p-2 shadow-sm">
+                <label className="text-sm">Session <select aria-label="Session mode" value={mode} onChange={e => setMode(e.target.value as typeof mode)} className="rounded-md border bg-background p-1">
+                  <option value="teach">Teach</option><option value="practice">Practice</option><option value="notes">Quick Notes</option>
+                </select></label>
+                {mode === "notes" && <select aria-label="Notes density" value={density} onChange={e => setDensity(e.target.value)} className="rounded-md border bg-background p-1 text-sm">
+                  <option>Cheat Sheet</option><option>Structured Summary</option><option>Exam Cram</option>
+                </select>}
+            </div>
 			<DraftShell
 				busy={busy}
 				startError={startError}

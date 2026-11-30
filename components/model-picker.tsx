@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { availableModelProviders, modelForProvider, providerModels } from "@/src/core";
+import { subscriptionLabel } from "@/src/core";
+import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
 import { composeSlotModel } from "@/components/settings/agent-section";
@@ -43,11 +46,13 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  */
 export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
 	const { catalog, refresh } = useModelCatalog();
+	const settingsDialog = useSettingsDialog();
 	const [models, setModels] = useState<ModelsSettings | undefined>();
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
 	const [session, setSession] = useState<{ settings?: ChatSettings }>();
-	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
+	const [open, setOpen] = useState<"provider" | "model" | "thinking" | null>(null);
+	const remembered = useRef<Record<string, string>>({});
 	const [error, setError] = useState<string | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
@@ -258,6 +263,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		// never re-enter through this door. (The DERIVED display level never
 		// rides — it belongs to the OLD model; the fresh pick's level comes
 		// from the fresh model's own ladder.)
+		remembered.current[m.provider] = m.id;
 		const nextLevel = populateLevel(storedLevel, m.supportedLevels);
 		apply(m.provider, m.id, nextLevel);
 	};
@@ -265,17 +271,29 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// Stale-while-revalidate on manual open too (⌘K covers the keyboard
 	// path above): the cached list shows instantly, the fresh federation
 	// swaps in when it lands.
-	const openMenu = (kind: "model" | "thinking") => {
+	const openMenu = (kind: "provider" | "model" | "thinking") => {
 		setOpen((o) => (o === kind ? null : kind));
 		setError(null);
-		if (kind === "model") refresh();
+		if (kind !== "thinking") refresh();
 	};
 
 	const selectedModel = effectiveProvider && effectiveId ? `${effectiveProvider}:${effectiveId}` : undefined;
 
 	return (
 		<div className="flex items-center gap-1.5">
-			<div ref={containerRef} className="relative flex items-center gap-1.5" data-testid="model-control">
+			<div ref={containerRef} className="relative flex flex-wrap items-center gap-1.5" data-testid="model-control">
+				<ModelPickerPill data-testid="stats-provider" aria-label="Provider selector" aria-expanded={open === "provider"} onClick={() => openMenu("provider")}>
+					{effectiveProvider ? subscriptionLabel(`${effectiveProvider}:`) ?? effectiveProvider : "Provider"}
+				</ModelPickerPill>
+				{open === "provider" && <MenuShell anchorRef={containerRef} testid="provider-menu" preferredSide="up" onClose={() => { setOpen(null); return "closed"; }} menuClass="flex w-64 flex-col gap-1 rounded-xl border bg-card p-2 text-xs shadow-xl">
+					{availableModelProviders(catalog?.models ?? []).map((provider) => <button type="button" key={provider} className="rounded-lg px-2 py-2 text-left hover:bg-muted" onClick={() => {
+						if (effectiveProvider && effectiveId) remembered.current[effectiveProvider] = effectiveId;
+						const model = modelForProvider(catalog?.models ?? [], provider, remembered.current[provider]);
+						if (model) pickModel(model);
+					}}>{subscriptionLabel(`${provider}:`) ?? provider} ({providerModels(catalog?.models ?? [], provider).length})</button>)}
+					{catalog?.models.length === 0 && <button type="button" onClick={() => { setOpen(null); settingsDialog.open("keys"); }} className="p-2 underline">Settings → Providers</button>}
+					{error && <div role="alert">{error}</div>}
+				</MenuShell>}
 				<Hint
 					label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
 					action="open-model-picker"
@@ -318,6 +336,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 						{error && <div className="mb-1.5 text-destructive">{error}</div>}
 						<ModelMenuList
 							models={catalog?.models}
+							providerFilter={entry?.provider ?? availableModelProviders(catalog?.models ?? [])[0]}
 							effectiveId={effectiveId}
 							effectiveProvider={effectiveProvider}
 							onPick={pickModel}

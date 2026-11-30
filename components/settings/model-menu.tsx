@@ -22,7 +22,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { ModelCatalogEntry } from "@/src/core";
 import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
+import { availableModelProviders, providerModels } from "@/src/core";
 import { formatTokens } from "@/components/usage-format";
+import { useSettingsDialog } from "./settings-dialog";
 import { SearchMenuList } from "./search-menu-list";
 
 function priceLabel(cost: ModelCatalogEntry["cost"]): string {
@@ -41,6 +43,7 @@ export function ModelMenuList({
 	onPick,
 	footer,
 	vision,
+	providerFilter,
 }: {
 	/** The full catalog — undefined while it loads. */
 	models: ModelCatalogEntry[] | undefined;
@@ -59,6 +62,8 @@ export function ModelMenuList({
 	 *  custom-endpoint model, whose capability the endpoint may not report.
 	 *  Image-capable ones float to the top. */
 	vision?: boolean;
+	/** A paired provider pill owns the filter when supplied. */
+	providerFilter?: string;
 }) {
 	// Vision slot: built-ins must report image input; custom-endpoint models
 	// stay selectable (the endpoint may not report a modality). Image-capable
@@ -66,10 +71,21 @@ export function ModelMenuList({
 	const visionItems = vision
 		? models?.filter((m) => m.input.includes("image") || m.provider === CUSTOM_PROVIDER.id)
 		: models;
+	const settingsDialog = useSettingsDialog();
+	const [chosenProvider, setChosenProvider] = useState(effectiveProvider);
+	const providers = availableModelProviders(visionItems ?? []);
+	const activeProvider = providerFilter ?? (providers.includes(chosenProvider ?? "") ? chosenProvider : providers.includes(effectiveProvider ?? "") ? effectiveProvider : providers[0]);
+	const visible = visionItems && activeProvider ? providerModels(visionItems, activeProvider) : visionItems;
 	return (
 		<>
+			{providerFilter === undefined && providers.length > 0 && <div className="mb-2 flex flex-wrap gap-1" aria-label="Model providers">
+				{providers.map((provider) => <button type="button" key={provider} aria-pressed={activeProvider === provider} onClick={() => setChosenProvider(provider)} className={`rounded-full border px-2 py-1 ${activeProvider === provider ? "bg-muted text-foreground" : "text-muted-foreground"}`}>
+					{subscriptionLabel(`${provider}:`) ?? provider} ({providerModels(visionItems ?? [], provider).length})
+				</button>)}
+			</div>}
+			{models?.length === 0 && <button type="button" onClick={() => settingsDialog.open("keys")} className="px-2 py-2 underline">Connect a provider in Settings → Providers</button>}
 			<SearchMenuList
-				items={visionItems}
+				items={visible}
 				itemKey={(m) => `${m.provider}/${m.id}`}
 				searchTerms={(m) => [m.provider, m.id, m.name]}
 				compare={(a, b) => a.id.localeCompare(b.id)}

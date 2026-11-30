@@ -239,6 +239,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			// The chunk budget (extraction-UX redesign, 2026-09-24): absent
 			// (pre-redesign record, fresh install) resolves to the factory
 			// 4096; the sanitizer has already clamped/floored any stored value.
+			autoExtract: graph.autoExtract ?? FACTORY_SETTINGS.graph.autoExtract,
 			extractionChunkTokens: graph.extractionChunkTokens ?? FACTORY_SETTINGS.graph.extractionChunkTokens,
 		},
 		compaction: {

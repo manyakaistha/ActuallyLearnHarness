@@ -2,6 +2,7 @@ import { beginDataActivity, dataMigrationInProgress } from "../store/data-write-
 import type { Usage } from "@earendil-works/pi-ai";
 import {
 	createPracticeAgent,
+	createNotesAgent,
 	createProberAgent,
 	createTeacherAgent,
 	type AgentBuildOptions,
@@ -63,6 +64,7 @@ import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-ser
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
+import { notesInstructions } from "../agent/prompt-segments.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
@@ -397,7 +399,7 @@ async function startChatInput(
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher", effective.agent.prompts, courseSegmentFor(chatId)).length / 4);
+	const systemPromptTokens = Math.ceil((record.kind === "notes" ? `${notesInstructions()}\n${courseSegmentFor(chatId) ?? ""}` : composeInstructions(record.kind === "practice" ? "practice" : "teacher", effective.agent.prompts, courseSegmentFor(chatId))).length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
@@ -769,7 +771,9 @@ async function startChatInput(
 	// uniform across kinds).
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
-		: record.kind === "practice"
+		: record.kind === "notes"
+			? createNotesAgent({ chatId, chatStore: stores.chatStore, jobStore: stores.jobStore, spawn: (job, input) => void jobRunner.runJob(job.id, input), searchAvailable }, agentOpts)
+			: record.kind === "practice"
 			? createPracticeAgent(
 					{
 						chatId,
@@ -920,7 +924,7 @@ async function startChatInput(
 				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
 				// no extraction, no graph, no coverage (v1: the session itself
 				// is the deliverable).
-				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph)) {
+				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && record.kind !== "notes" && effective.graph.autoExtract && extractionEnabled(effective.graph)) {
 					// Fresh per-turn read of the graph section's chunk budget
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
@@ -979,7 +983,7 @@ async function startChatInput(
 								fresh.compaction?.thresholdTokens,
 								catalogContextLimits().get(kickModelId),
 							),
-							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher", fresh.agent.prompts, courseSegmentFor(chatId)).length / 4),
+							systemPromptTokens: Math.ceil((freshRecord.kind === "notes" ? `${notesInstructions()}\n${courseSegmentFor(chatId) ?? ""}` : composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher", fresh.agent.prompts, courseSegmentFor(chatId))).length / 4),
 						};
 					}, chatId);
 			},

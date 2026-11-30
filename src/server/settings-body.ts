@@ -350,6 +350,10 @@ export function parseGraphSettingsBody(body: unknown): SettingsBodyResult<GraphS
 	// resolution); the dead rungs' keys in old records are unread (the
 	// sanitizer drops them; see sanitizeGraph).
 	const settings: GraphSettings = {};
+	if (raw.autoExtract !== undefined) {
+		if (typeof raw.autoExtract !== "boolean") return { ok: false, error: "autoExtract must be a boolean" };
+		settings.autoExtract = raw.autoExtract;
+	}
 	if (raw.enabled !== undefined) {
 		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
 		settings.enabled = raw.enabled;
