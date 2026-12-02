@@ -23,11 +23,12 @@ test('permanent failure and user cancellation do not retry', async () => {
 	await assert.rejects(extractionCall(async () => { calls++; }, controller.signal));
 	assert.equal(calls, 1);
 });
-test('auto extraction is opt in and survives settings parser/resolution', () => {
-	assert.equal(resolveSettings(null).graph.autoExtract, false);
-	const parsed = parseGraphSettingsBody({ autoExtract: true });
+test('auto extraction defaults on for existing installs and preserves an explicit opt out', () => {
+	assert.equal(resolveSettings(null).graph.autoExtract, true);
+	assert.equal(resolveSettings({ version: 1, graph: {} }).graph.autoExtract, true);
+	const parsed = parseGraphSettingsBody({ autoExtract: false });
 	assert.equal(parsed.ok, true);
-	if (parsed.ok) assert.equal(resolveSettings({ version: 1, graph: parsed.settings }).graph.autoExtract, true);
+	if (parsed.ok) assert.equal(resolveSettings({ version: 1, graph: parsed.settings }).graph.autoExtract, false);
 	assert.equal(parseGraphSettingsBody({ autoExtract: 'yes' }).ok, false);
 });
 test('structured rate limits retry while exhausted quotas stop immediately', async () => {

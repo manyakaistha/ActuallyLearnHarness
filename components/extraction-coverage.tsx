@@ -19,8 +19,9 @@ import { resolveSettings } from "@/src/core";
  * GET /api/chats/[id] now carries `coverage` (Platform's eed4b4e).
  *
  * The ring fills with uncoveredTokens / extractionChunkTokens — the chunk
- * budget the threshold setting (Graph ▸ extractionChunkTokens) pins: the
- * meter is "how close this session is to firing its next extraction run".
+ * budget the batch-size setting (Graph ▸ extractionChunkTokens) pins: the
+ * meter shows the pending content relative to one extraction batch.
+ * Automatic extraction resumes uncovered sessions regardless of batch size.
  * It DRAINS as a run folds (coverage re-derives per request), pulses while
  * a run is in flight, and vanishes entirely when the graph is off (the
  * master kill-switch means no extraction, so no meter).
@@ -58,12 +59,12 @@ async function fetchCoverage(chatId: string): Promise<SessionCoverage | null> {
 
 /** The ring's denominator + visibility, resolved through the SAME core
  *  resolver the server's effective settings use (fix, 2026-10-02): the
- *  meter denominates at exactly the number the extraction trigger waits
- *  for — the old hand-rolled `?? 4096` fallback drifted from the factory
+ *  meter denominates at the extraction batch size — the old hand-rolled `?? 4096` fallback drifted from the factory
  *  default (8192) and the ring filled at half the truth. Null on fetch
  *  failure → no ring. */
 export interface GraphRead {
 	enabled: boolean;
+	autoExtract: boolean;
 	chunkTokens: number;
 }
 
@@ -75,7 +76,7 @@ export async function fetchGraphRead(): Promise<GraphRead | null> {
 		if (!res.ok) return null;
 		const body = (await res.json()) as { settings?: Parameters<typeof resolveSettings>[0] };
 		const graph = resolveSettings(body.settings ?? null).graph;
-		return { enabled: graph.enabled, chunkTokens: graph.extractionChunkTokens };
+		return { enabled: graph.enabled, autoExtract: graph.autoExtract, chunkTokens: graph.extractionChunkTokens };
 	} catch {
 		return null;
 	}
@@ -227,7 +228,7 @@ export function CoverageMenuBody({
 // ─── The chat top bar's ring meter ──────────────────────────────────────────
 
 /** The donut's geometry (pure, exported for tests): the fill fraction
- *  uncovered/chunk, clamped to [0,1] — at 1 the next run fires. */
+ *  uncovered/chunk, clamped to [0,1] — 1 means at least one full batch is pending. */
 export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
 	if (!(chunkTokens > 0)) return 0;
 	return Math.min(1, Math.max(0, uncoveredTokens / chunkTokens));
@@ -309,7 +310,7 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 		<div ref={rootRef} className="lh-no-drag relative shrink-0">
 			<Hint
 				// Trimmed (owner, subtlety round 2026-09-25).
-				label="How much of this session isn't mapped yet"
+				label="Session extraction coverage"
 				side="bottom"
 			>
 				<button
@@ -331,7 +332,7 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 					style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
 					className="absolute top-full right-0 mt-1.5 w-64 rounded-xl border bg-card p-3 text-xs shadow-xl"
 				>
-					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
+					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} autoExtract={graph.autoExtract} />
 				</div>
 			)}
 		</div>
@@ -366,9 +367,9 @@ export function CoverageRingGlyph({ fill, running }: { fill: number; running: bo
 }
 
 /** The popover body (exported for static-render tests): the exact numbers —
- *  covered/uncovered tokens, message coverage, the threshold, the last
+ *  covered/uncovered tokens, message coverage, the batch size, the last
  *  fold's age. */
-export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: SessionCoverage; chunkTokens: number }) {
+export function CoverageRingDetail({ coverage, chunkTokens, autoExtract = true }: { coverage: SessionCoverage; chunkTokens: number; autoExtract?: boolean }) {
 	return (
 		<>
 			<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -394,7 +395,7 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 					</span>
 				</div>
 				<div className="flex justify-between gap-2">
-					<span>Chunk threshold</span>
+					<span>Chunk size</span>
 					<span className="tabular-nums text-card-foreground">
 						{formatTokens(chunkTokens)} tokens
 					</span>
@@ -405,6 +406,13 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 						{coverage.lastFoldedAt ? timeAgo(coverage.lastFoldedAt) : "—"}
 					</span>
 				</div>
+				{!coverage.running && (
+					<div className="flex flex-col gap-1" data-testid="coverage-ring-status">
+						<span>Status: {coverage.error ? "Extraction failed" : coverage.uncoveredCount === 0 ? "Fully extracted" : autoExtract ? "Waiting for background extraction" : "Automatic extraction off"}</span>
+						{coverage.error && <span role="alert">{coverage.error}</span>}
+						{coverage.uncoveredCount > 0 && !autoExtract && <span>Enable auto-extract conversations in Settings → Graph, or use Extract in the session menu.</span>}
+					</div>
+				)}
 				{coverage.running && (
 					<div className="flex justify-between gap-2" data-testid="coverage-ring-running">
 						<span>Status</span>

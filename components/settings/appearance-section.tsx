@@ -454,8 +454,8 @@ export function GraphSection({
 	// SWITCH — the embedding/clustering/labeling rungs are gone; clustering
 	// is the free birth-session partition derived on read, labels ARE session
 	// names. The chunk budget (2026-10-02) joined it as the section's second
-	// and only other control: it denominates the coverage ring AND gates the
-	// auto-extraction trigger (turn settle ≥ budget fires the run).
+	// and only other control: it denominates the coverage ring and bounds
+	// extraction batches. Auto-extraction also processes smaller remainders.
 	//
 	// Resolved through the SAME core resolver the server's effective
 	// settings use (one source of truth, the 4096-fallback fix 2026-10-02):
@@ -471,7 +471,7 @@ export function GraphSection({
 			    growing. The testid keeps the old name's shape (row-enabled) so
 			    this stays one rename, not a test re-pin. */}
 			<SettingsRow label="Auto-extract conversations" hint="Resume uncovered teaching conversations after turns settle">
-				<Toggle checked={graph?.autoExtract ?? false} label="auto-extract conversations" onChange={(on) => onSectionChange({ ...graph, autoExtract: on })} />
+				<Toggle checked={resolved.autoExtract} label="auto-extract conversations" onChange={(on) => onSectionChange({ ...graph, autoExtract: on })} />
 			</SettingsRow>
 			<SettingsRow label="Extraction" hint="Off = the graph stops growing" testid="graph-row-enabled">
 				<Toggle

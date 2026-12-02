@@ -62,6 +62,8 @@ import { coverageOf, coverageSlots, messageViewLines } from "../src/core/coverag
 import { chatStore } from "../src/store/chats.ts";
 import { subscribe } from "../src/core/events.ts";
 import { PATHS } from "../config.ts";
+import { resolveSettings } from "../src/core/settings-resolution.ts";
+import { createExtractionScheduler } from "../src/server/extraction-scheduler.ts";
 
 // ─── fixtures ────────────────────────────────────────────────────────────────
 
@@ -2702,4 +2704,32 @@ describe("notes import completion and retry reliability", () => {
 		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
 		assert.equal(ledgers.readNodes().length, 2);
 	});
+});
+
+
+it("startup catches up a persisted below-budget session with legacy settings and honors an explicit pause", async () => {
+ const { chatId } = fixtureChat();
+ const ledgers = memoryLedgers();
+ const pipeline = createExtractionPipeline({ chatStore, graphStore: ledgers,
+  extractor: submitModel("submit_findings", FINDINGS), auditor: submitModel("submit_review", { links: [] }) });
+ let settings = resolveSettings({ version: 1, graph: { autoExtract: false } });
+ const read = () => coverageOf(chatStore.getChat(chatId)!.messages, ledgers.readCoverage(), chatId);
+ assert.ok(read().uncoveredTokens > 0 && read().uncoveredTokens < settings.graph.extractionChunkTokens);
+ const scheduler = createExtractionScheduler({
+  chatIds: () => [chatId], enabled: () => settings.graph.enabled && settings.graph.autoExtract,
+  concurrency: () => 1, eligible: () => read().uncoveredCount > 0,
+  run: async (id, shouldContinue) => { await pipeline.runExtraction(id, { shouldContinue }); },
+  onError: error => { throw error; },
+ });
+ try {
+  await scheduler.sweep();
+  assert.equal(ledgers.readCoverage().length, 0, "explicit pause performs no extraction");
+  settings = resolveSettings({ version: 1 }); // existing install: no graph/autoExtract field
+  await scheduler.sweep();
+  assert.equal(read().uncoveredCount, 0, "startup processes the remainder without another teaching turn");
+  assert.ok(ledgers.readNodes().length > 0, "extractor and auditor actually merged findings");
+  const folds = ledgers.readCoverage().length;
+  await scheduler.sweep();
+  assert.equal(ledgers.readCoverage().length, folds, "a second sweep does not repeat covered messages");
+ } finally { scheduler.dispose(); }
 });

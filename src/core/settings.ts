@@ -466,6 +466,7 @@ export interface GraphSettings {
 	 *  PUT rejects below it. NO CEILING on purpose: a large budget just
 	 *  delays extraction — the user's stated cost/thoroughness tradeoff,
 	 *  not a misconfiguration to police. */
+	/** Automatically resume uncovered teaching sessions; an explicit false pauses it. */
 	autoExtract?: boolean;
 	extractionChunkTokens?: number;
 }
@@ -554,7 +555,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		sessionNameSerif: true,
 		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
 	},
-	graph: { autoExtract: false, enabled: true, rendering: true, extractionChunkTokens: 4096 },
+	graph: { autoExtract: true, enabled: true, rendering: true, extractionChunkTokens: 4096 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 };
 

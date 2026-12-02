@@ -57,7 +57,7 @@ describe("fetchGraphRead — one truth with the extraction trigger (2026-10-02)"
 		const restore = stub({ settings: { version: 1 } });
 		const read = await fetchGraphRead();
 		restore();
-		assert.deepEqual(read, { enabled: true, chunkTokens: 4096 });
+		assert.deepEqual(read, { enabled: true, autoExtract: true, chunkTokens: 4096 });
 	});
 
 	it("the owner repro shape — graph section present, budget never written — is the factory", async () => {
@@ -71,7 +71,7 @@ describe("fetchGraphRead — one truth with the extraction trigger (2026-10-02)"
 		const restore = stub({ settings: null });
 		const read = await fetchGraphRead();
 		restore();
-		assert.deepEqual(read, { enabled: true, chunkTokens: 4096 });
+		assert.deepEqual(read, { enabled: true, autoExtract: true, chunkTokens: 4096 });
 	});
 
 	it("a custom budget rides through verbatim", async () => {
@@ -178,7 +178,7 @@ describe("CoverageRingDetail — the popover's exact numbers", () => {
 		assert.match(html, /Uncovered.*2k tokens/s);
 		assert.match(html, /Covered.*30k tokens/s);
 		assert.match(html, /7 \/ 12/);
-		assert.match(html, /Chunk threshold.*4\.1k tokens/s);
+		assert.match(html, /Chunk size.*4\.1k tokens/s);
 		assert.match(html, /Last extraction/);
 		assert.ok(!html.includes('data-testid="coverage-ring-running"'), "idle: no status line");
 	});
@@ -195,4 +195,19 @@ describe("CoverageRingDetail — the popover's exact numbers", () => {
 		assert.ok(html.includes('data-testid="coverage-ring-running"'));
 		assert.match(html, /Extracting \(/);
 	});
+});
+
+describe("coverage scheduling status", () => {
+ it("explains an explicit pause instead of looking stuck below the chunk size", () => {
+  const html = renderToStaticMarkup(<CoverageRingDetail coverage={coverage()} chunkTokens={4096} autoExtract={false} />);
+  assert.match(html, /Automatic extraction off/);
+  assert.match(html, /Enable auto-extract conversations/);
+ });
+ it("shows pending work below the chunk size and exposes pipeline errors", () => {
+  const pending = renderToStaticMarkup(<CoverageRingDetail coverage={coverage()} chunkTokens={4096} autoExtract />);
+  assert.match(pending, /Waiting for background extraction/);
+  const failed = renderToStaticMarkup(<CoverageRingDetail coverage={coverage({error: "Provider unavailable"})} chunkTokens={4096} />);
+  assert.match(failed, /Extraction failed/);
+  assert.match(failed, /role="alert"[^>]*>Provider unavailable/);
+ });
 });
