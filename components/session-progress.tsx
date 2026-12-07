@@ -2,7 +2,9 @@
 import { useId, useState } from "react";
 import type { SessionProgress as Progress } from "@/src/core";
 
-export function SessionProgress({ progress, onSkip }: { progress: Progress; onSkip?: (title: string) => void }) {
+import { SessionConclusionActions, type SessionConclusionActionsProps } from "./session-conclusion-actions";
+
+export function SessionProgress({ progress, onSkip, ...actions }: { progress: Progress; onSkip?: (title: string) => void } & SessionConclusionActionsProps) {
 	const detailsId = useId();
 	const [open, setOpen] = useState(false);
 	return <div className="relative z-20 shrink-0 border-b border-border/50 bg-background px-4 py-1.5" data-testid="session-progress">
@@ -13,6 +15,7 @@ export function SessionProgress({ progress, onSkip }: { progress: Progress; onSk
 			</span>
 			<span aria-hidden>{open ? "▴" : "▾"}</span>
 		</button>
+		<SessionConclusionActions {...actions} />
 		{open && <div id={detailsId} onKeyDown={e => { if (e.key === "Escape") setOpen(false); }} className="absolute inset-x-4 top-full max-h-64 overflow-auto rounded-b-lg border border-border bg-background p-3 shadow-lg">
 			{!progress.total && <p className="text-xs text-muted-foreground">The plan will appear as the session takes shape.</p>}
 			{progress.sections.map(section => <div key={section.id} className="flex items-center gap-2 py-1 text-xs">

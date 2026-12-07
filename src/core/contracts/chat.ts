@@ -18,6 +18,14 @@ import type { EmissionStats } from "./graph.ts";
  * graph writes. Reading an absent kind does not require a record migration. */
 export type ChatKind = "teach" | "practice" | "notes";
 
+/** Explicit session completion; absence means the session remains open. */
+export interface SessionConclusion {
+	at: string;
+	by: "teacher" | "learner";
+	summary?: string;
+	skippedNodeIds?: string[];
+}
+
 /** One persisted native session under data/chats/<id>.json. Messages retain
  * native agent history; transcript rendering groups them into a separate view.
  * Usage, images, plan state and side conversations are session-owned records. */
@@ -35,6 +43,8 @@ export interface ChatRecord {
 	practiceTarget?: number;
 	/** The session's plan tree, written by the native plan tools. */
 	tree?: PlanTree;
+	/** Explicit completion persists until the learner reopens the session. */
+	conclusion?: SessionConclusion;
 	/** Append-only usage log, separate from message history: one entry per billed
 	 * turn, deduplicated by request identity. messageId associates usage with the
 	 * transcript; token/cost aggregates are computed from the log at read time. */
