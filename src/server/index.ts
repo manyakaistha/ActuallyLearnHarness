@@ -81,3 +81,7 @@ export { dataSyncStatus, dataSyncRequest, readDataSyncConflict } from "./data-sy
 export * from "./session-conclusion.ts";
 
 export { listHandouts, generateHandout, getHandoutDigest } from "./handouts.ts";
+
+export { addPaper, paperActivities } from "./paper-dossier.ts";
+export { listPapers, readDossier, readPaperIndex, paperEntry } from "../store/papers.ts";
+export { paperInput, paperPage, PaperInputError } from "./papers.ts";

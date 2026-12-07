@@ -19,6 +19,7 @@
  * from the pipeline's module for the abort route to call.
  */
 
+import { paperActivities, type PaperActivity } from "./paper-dossier.ts";
 import { extractionStatuses, type ExtractionPhase } from "../agent/subagents/extraction.ts";
 import { chatStore } from "../store/chats.ts";
 import { graphRevision } from "./graph.ts";
@@ -87,6 +88,7 @@ export interface ActivityExtraction {
  *  refetch clusters/layout. Reads never move it; the DELETE response
  *  returns the same stamp. */
 export function activityFeed(): {
+	papers: PaperActivity[];
 	jobs: ActivityJob[];
 	pluginWorkers: ActivityPluginWorker[];
 	extractions: ActivityExtraction[];
@@ -134,6 +136,7 @@ export function activityFeed(): {
 	// oldest-first on last activity: the stable blob order (ISO strings sort chronologically)
 	jobs.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
 	return {
+		papers: paperActivities(),
 		jobs,
 		pluginWorkers,
 		extractions: extractions.sort((a, b) => a.startedAt - b.startedAt),

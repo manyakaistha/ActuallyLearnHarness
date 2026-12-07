@@ -39,6 +39,10 @@ The core event vocabulary plus the namespaced plugin extension channel.
 
 ```ts
 export interface ServerEvents {
+    "papers-changed": {
+        paperId: string;
+        phase?: string;
+    };
     "turn-started": {
         chatId: string;
     };
@@ -76,6 +80,9 @@ export interface ServerEvents {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- ["papers-changed"](#serverevents-papers-changed)
+- ["papers-changed".paperId](#serverevents-papers-changedpaperid)
+- ["papers-changed".phase](#serverevents-papers-changedphase)
 - ["turn-started"](#serverevents-turn-started)
 - ["turn-started".chatId](#serverevents-turn-startedchatid)
 - ["turn-settled"](#serverevents-turn-settled)
@@ -100,6 +107,27 @@ export interface ServerEvents {
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
 - ["plugin-message".topic](#serverevents-plugin-messagetopic)
 - ["plugin-message".data](#serverevents-plugin-messagedata)
+
+### ServerEvents "papers-changed"
+
+```ts
+"papers-changed": {
+    paperId: string;
+    phase?: string;
+};
+```
+
+### ServerEvents "papers-changed".paperId
+
+```ts
+paperId: string;
+```
+
+### ServerEvents "papers-changed".phase
+
+```ts
+phase?: string;
+```
 
 ### ServerEvents "turn-started"
 
