@@ -25,7 +25,7 @@ interface Saved extends DataSyncSettings {
 const defaults: Saved = { enabled: false, remote: "", pullOnStartup: true, pushAutomatically: true, lastPull: null, lastPush: null, lastError: null, notices: [] };
 const globals = globalThis as typeof globalThis & { __lhSyncLocks?: Set<string> };
 const locks = globals.__lhSyncLocks ??= new Set<string>();
-const ignored = ["*.tmp-*", "debug/", "jobs/", "graph/positions.json", "plugins/*/dist/", "node_modules/", "antigravity/", "model-catalog.json", ".DS_Store", ".learnharness-store-id", ".learnharness-copy-*", "auth.json*", "*-credentials.json*", ".env*", "*.pem", "*.key", "id_rsa*", "id_ed25519*"];
+const ignored = ["*.tmp-*", "debug/", "jobs/", "graph/positions.json", "plugins/*/dist/", "node_modules/", "antigravity/", "dictation/", "model-catalog.json", ".DS_Store", ".learnharness-store-id", ".learnharness-copy-*", "auth.json*", "*-credentials.json*", ".env*", "*.pem", "*.key", "id_rsa*", "id_ed25519*"];
 const markers = /^(?:<<<<<<< |=======\s*$|>>>>>>> )/m;
 const secret = (name: string) => /^auth\.json(?:\.|$)/i.test(name) || /-credentials\.json(?:\.|$)/i.test(name) || name.startsWith(".env") || /\.(?:pem|key)$/i.test(name) || /^id_(?:rsa|ed25519)/.test(name);
 
@@ -109,19 +109,40 @@ export function createDataSync(options: Options) {
 	async function maybe(args: string[], signal?: AbortSignal): Promise<string | null> {
 		try { return await git(args, signal); } catch (error) { if (signal?.aborted) throw error; return null; }
 	}
-	function guard() {
-		function walk(dir: string) {
+	async function guard(signal?: AbortSignal) {
+		// Keep nested-repository protection, while avoiding machine-local and other
+		// ignored trees. A nested .git inside an ignored directory cannot be staged.
+		async function ignoredPath(relative: string): Promise<boolean> {
+			return new Promise((resolve, reject) => {
+				execFile("git", ["-c", "core.quotePath=false", "check-ignore", "--no-index", "-q", "--", relative], { cwd: directory, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, error => {
+					if (!error) resolve(true);
+					else {
+						const code: unknown = (error as { code?: unknown }).code;
+						if (code === 1 || code === "1") resolve(false);
+						else reject(error);
+					}
+				});
+			});
+		}
+		async function findNestedGit(dir: string) {
 			for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+				if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+				const full = path.join(dir, entry.name);
 				if (entry.name === ".git") {
 					if (dir !== directory) throw new Error("Sync refuses nested git repositories");
 					continue;
 				}
-				if (secret(entry.name)) throw new Error(`Secret guard: remove ${path.relative(directory, path.join(dir, entry.name))} from the data folder before syncing.`);
-				if (entry.isSymbolicLink()) throw new Error(`Sync refuses symbolic links: ${entry.name}`);
-				if (entry.isDirectory()) walk(path.join(dir, entry.name));
+				const relative = path.relative(directory, full).split(path.sep).join("/");
+				if (!(await ignoredPath(`${relative}/`))) await findNestedGit(full);
 			}
 		}
-		walk(directory);
+		await findNestedGit(directory);
+		const files = (await git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], signal)).split("\0").filter(Boolean);
+		for (const file of files) {
+			if (file.split("/").some(secret)) throw new Error(`Secret guard: remove ${file} from the data folder before syncing.`);
+			const full = path.join(directory, file);
+			if (fs.lstatSync(full).isSymbolicLink()) throw new Error(`Sync refuses symbolic links: ${file}`);
+		}
 	}
 	async function checkTree(ref: string, signal: AbortSignal) {
 		const tree = (await git(["ls-tree", "-rz", ref], signal)).split("\0").filter(Boolean);
@@ -131,12 +152,26 @@ export function createDataSync(options: Options) {
 		}
 	}
 	async function commit(signal: AbortSignal) {
-		guard();
+		if (await maybe(["rev-parse", "-q", "--verify", "MERGE_HEAD"], signal)) {
+			try { await git(["merge", "--abort"], signal); }
+			catch {
+				try { await git(["reset", "--merge"], signal); }
+				catch { throw new Error("Cannot recover the interrupted Git merge; refusing to commit sync data."); }
+			}
+		}
+		await guard(signal);
 		const root = (await git(["rev-parse", "--show-toplevel"], signal)).trim();
 		if (fs.realpathSync(root) !== fs.realpathSync(directory)) throw new Error("Data directory must be its own git repository");
 		if (read().remote && (await git(["remote", "get-url", "origin"], signal)).trim() !== read().remote) throw new Error("Git origin changed. Reconnect the remote in Settings before syncing.");
 		await git(["add", "-A", "--", "."], signal);
-		if ((await git(["diff", "--cached", "--name-only"], signal)).trim()) await git(["commit", "-m", `sync: ${os.hostname()} ${new Date().toISOString()}`], signal);
+		const staged = (await git(["diff", "--cached", "--name-only", "-z"], signal)).split("\0").filter(Boolean);
+		const stagedFiles = (await git(["diff", "--cached", "--name-only", "--diff-filter=ACMRTUXB", "-z"], signal)).split("\0").filter(Boolean);
+		for (const file of stagedFiles) {
+			if (file.includes(".conflict-")) continue;
+			const bytes = await gitBytes(["show", `:${file}`], signal);
+			if (!bytes.includes(0) && markers.test(bytes.toString("utf8"))) throw new Error(`Staged data contains conflict markers: ${file}`);
+		}
+		if (staged.length) await git(["commit", "-m", `sync: ${os.hostname()} ${new Date().toISOString()}`], signal);
 	}
 	async function agentMerge(input: ConflictInput, signal: AbortSignal): Promise<string> {
 		if (signal.aborted) throw signal.reason;
@@ -195,7 +230,7 @@ export function createDataSync(options: Options) {
 		catch (error) {
 			if (!(await git(["diff", "--name-only", "--diff-filter=U"], signal)).trim()) throw error;
 			await resolveFiles(signal);
-			guard();
+			if (fs.existsSync(path.join(directory, ".git"))) await guard(signal);
 			await git(["commit", "--no-edit"], signal);
 		}
 		const after = (await git(["rev-parse", "HEAD"], signal)).trim();
@@ -214,7 +249,7 @@ export function createDataSync(options: Options) {
 		try {
 			options.assertIdle?.();
 			release = options.acquire?.();
-			guard();
+			if (fs.existsSync(path.join(directory, ".git"))) await guard(signal);
 			await operation(signal);
 			save({ lastError: null });
 		} catch (error) {
@@ -272,11 +307,22 @@ export function createDataSync(options: Options) {
 				}
 				const origin = await maybe(["remote", "get-url", "origin"], signal);
 				await git(origin === null ? ["remote", "add", "origin", remote] : ["remote", "set-url", "origin", remote], signal);
-				save({ remote, enabled: false });
-				await commit(signal);
-				await merge(signal);
-				await pushInner(signal);
-				save({ enabled: true });
+				const previous = read();
+				try {
+					save({ remote, enabled: false });
+					await git(["rm", "-r", "--cached", "--ignore-unmatch", "-q", "--", "dictation"], signal);
+					await commit(signal);
+					await merge(signal);
+					await pushInner(signal);
+					save({ enabled: true });
+				} catch (error) {
+					// A reconnect is provisional until its initial fetch/merge/push works.
+					// Preserve the prior working settings and matching Git origin on failure.
+					if (origin === null) await maybe(["remote", "remove", "origin"]);
+					else await git(["remote", "set-url", "origin", origin]);
+					save({ remote: previous.remote, enabled: previous.enabled });
+					throw error;
+				}
 			});
 			return status();
 		},

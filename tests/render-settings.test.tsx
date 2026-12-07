@@ -24,7 +24,8 @@ import type { GraphSettings } from "../src/core/index.ts";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { KEYBOARD_ACTIONS } from "../src/core/index.ts";
 import { DictationLanguageSetting } from "../components/dictation-language.tsx";
-import { SettingsMenuTrigger } from "../components/settings/controls.tsx";
+import { SettingsMenuTrigger, Toggle } from "../components/settings/controls.tsx";
+import { syncToggleDisabled } from "../components/settings/sync-settings.tsx";
 import { SubscriptionConnections } from "../components/settings/subscription-connections.tsx";
 
 function renderToStaticMarkup(node: React.ReactNode) {
@@ -130,6 +131,15 @@ describe("the shared settings dropdown trigger", () => {
 		assert.ok(!unavailable.includes('disabled=""'));
 		assert.ok(unavailable.includes("cursor-not-allowed"));
 		assert.ok(!unavailable.includes("hover:border-muted-foreground/50"));
+	});
+});
+
+describe("Sync settings toggle", () => {
+	it("renders an enabled sync toggle as available when the remote field is empty", () => {
+		const html = renderToStaticMarkup(<Toggle label="Enable sync" checked disabled={syncToggleDisabled(false, true, "   ")} onChange={() => {}} />);
+		const toggle = tagOf(html, "toggle-enable-sync");
+		assert.ok(toggle.includes('aria-checked="true"'));
+		assert.ok(!toggle.includes("disabled"));
 	});
 });
 
