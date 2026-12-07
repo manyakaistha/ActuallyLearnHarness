@@ -136,3 +136,5 @@ export { availableModelProviders, providerModels, modelForProvider } from "./mod
 export { sessionProgress, type SessionProgress, type ProgressSection } from "./session-progress.ts";
 
 export { mcpConfigSnippets } from "./mcp-config.ts";
+
+export * from "./slash-commands.ts";

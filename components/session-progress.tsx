@@ -1,10 +1,15 @@
 "use client";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { SessionProgress as Progress } from "@/src/core";
 
-export function SessionProgress({ progress, onSkip }: { progress: Progress; onSkip?: (title: string) => void }) {
+export function SessionProgress({ progress, onSkip, chatId }: { chatId?: string; progress: Progress; onSkip?: (title: string) => void }) {
 	const detailsId = useId();
 	const [open, setOpen] = useState(false);
+	useEffect(() => {
+		const show = (event: Event) => { if ((event as CustomEvent).detail?.chatId === chatId) setOpen(true); };
+		window.addEventListener("lh:session-progress-open", show);
+		return () => window.removeEventListener("lh:session-progress-open", show);
+	}, [chatId]);
 	return <div className="relative z-20 shrink-0 border-b border-border/50 bg-background px-4 py-1.5" data-testid="session-progress">
 		<button type="button" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(!open)} onKeyDown={e => { if (e.key === "Escape") setOpen(false); }} className="flex w-full items-center gap-3 text-left text-xs text-muted-foreground">
 			<span className="min-w-0 flex-1 truncate">{progress.label}</span>

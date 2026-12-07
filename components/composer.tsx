@@ -3,6 +3,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { SlashCommandPopup, useSlashSuggestions, type SlashBinding } from "./slash-command-popup";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -62,6 +63,7 @@ export function ChatSessionComposer({
 	onNext,
 	pendingInput = false,
 	chatId,
+	slashCommands,
 }: {
 	busy: boolean;
 	value: string;
@@ -79,6 +81,7 @@ export function ChatSessionComposer({
 	onNext?: () => void;
 	pendingInput?: boolean;
 	chatId?: string;
+	slashCommands?: SlashBinding;
 }) {
 	const [draft, setDraft] = useState(value);
 	useLayoutEffect(() => { setDraft(value); }, [revision, value]);
@@ -102,6 +105,7 @@ export function ChatSessionComposer({
 			placeholder={placeholder}
 			nextProblem={nextProblem}
 			onNext={onNext}
+			slashCommands={slashCommands}
 			chatId={chatId}
 		/>
 	);
@@ -123,6 +127,7 @@ export function Composer({
 	defaultDropTarget = true,
 	fileInsertion = true,
 	chatId,
+	slashCommands,
 	onStageSessionFiles,
 }: {
 	busy: boolean;
@@ -153,10 +158,17 @@ export function Composer({
 	defaultDropTarget?: boolean;
 	fileInsertion?: boolean;
 	chatId?: string;
+	slashCommands?: SlashBinding;
 	onStageSessionFiles?: (paths: readonly string[]) => void;
 }) {
 	const controller = useOptionalInteractionLayers();
+	const suggestions = useSlashSuggestions(value, onChange, slashCommands);
 	const act = () => {
+		if (slashCommands && value.startsWith("/") && (!controller || controller.isElementEligible(editorRef.current) || controller.isPopupOrigin(editorRef.current))) {
+			suggestions.close();
+			slashCommands.submit(value);
+			return;
+		}
 		const action = enterAction({ busy, canSend, nextProblem });
 		if (action === "stop") onStop();
 		else if (action === "send") onSend();
@@ -173,13 +185,16 @@ export function Composer({
 				act();
 			}}
 		>
+			<SlashCommandPopup suggestions={suggestions} anchorRef={editorRef} />
 			<PathInput
+				{...(slashCommands ? suggestions.inputProps : {})}
 				ref={editorRef}
 				value={value}
 				onValueChange={onChange}
 				defaultDropTarget={defaultDropTarget}
 				fileInsertion={fileInsertion}
 				onKeyDown={(e) => {
+					if (suggestions.open && (!controller || controller.isPopupOrigin(e.currentTarget)) && suggestions.onKeyDown(e)) return;
 					if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
 					// Esc ends dictation before anything else Esc might someday mean
 					// here (the dictate decisions: click-again or Esc to stop).

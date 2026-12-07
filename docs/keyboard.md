@@ -156,3 +156,7 @@ The [registry](../src/core/keyboard.ts) defines defaults/persistence; the
 [window dispatcher](../components/keyboard-shortcuts.tsx) handles global actions.
 Contextual behavior lives with its surface: question/practice docks, composer,
 menus, Find, and [chains navigation](../components/chain-navigation.ts).
+
+## Slash commands
+
+Type `/` at the start of a session composer for commands. Up and Down select, Enter runs, Tab completes, and Escape closes suggestions. `/help` lists commands, and `/shortcuts` opens the keyboard cheat sheet. See the [slash command reference](slash-commands.md).

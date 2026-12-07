@@ -128,6 +128,7 @@ export function MenuShell({
 	onClose,
 	ownerId,
 	highlightOptions = true,
+	focusOnOpen = true,
 }: {
 	anchorRef?: RefObject<HTMLElement | null>;
 	anchorTestid?: string;
@@ -147,6 +148,8 @@ export function MenuShell({
 	/** General content popovers (e.g. quotation cards) use the shell's
 	 * placement but must not inherit dropdown option styling. */
 	highlightOptions?: boolean;
+	/** Autocomplete keeps keyboard focus in the editor anchor. */
+	focusOnOpen?: boolean;
 }) {
 	const menuRef = useRef<HTMLDivElement>(null);
 	const [placed, setPlaced] = useState<MenuPlacement | null>(null);
@@ -179,13 +182,13 @@ export function MenuShell({
 	// fails (visibility: hidden subtrees are not focusable) — this seam is
 	// the one that actually lands.
 	useEffect(() => {
-		if (placed === null || focusedOnceRef.current || !layer.isTop) return;
+		if (!focusOnOpen || placed === null || focusedOnceRef.current || !layer.isTop) return;
 		focusedOnceRef.current = true;
 		const el = menuRef.current;
 		if (!el) return;
 		const input = el.querySelector<HTMLElement>("input, textarea");
 		(input ?? el).focus();
-	}, [placed, layer.isTop]);
+	}, [placed, layer.isTop, focusOnOpen]);
 
 	// The standard arrow machine for menus WITHOUT a search (owner: when a
 	// dropdown is expanded, the arrow keys cycle the options and never

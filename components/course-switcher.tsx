@@ -33,6 +33,12 @@ export function CourseSwitcher({
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, [menuOpen, interactions]);
 
+	useEffect(() => {
+		const show = () => setMenuOpen(true);
+		window.addEventListener("lh:course-picker-open", show);
+		return () => window.removeEventListener("lh:course-picker-open", show);
+	}, []);
+
 	const triggerLabel = activeCourse
 		? activeCourse.name
 		: filter.kind === "none"

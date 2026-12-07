@@ -20,3 +20,15 @@ test("filters by prefix and availability", () => {
  assert.ok(!filterSlashCommands("/", { ...context, kind: "practice" }).some(c => c.name === "next"));
  assert.ok(filterSlashCommands("/", { ...context, kind: "practice", nextReady: true }).some(c => c.name === "next"));
 });
+test("availability follows session state without blocking navigation commands", () => {
+ assert.ok(filterSlashCommands("/", { ...context, kind: "practice" }).some(c => c.name === "export"));
+ assert.ok(!filterSlashCommands("/", { ...context, busy: true }).some(c => c.name === "recap"));
+ assert.ok(filterSlashCommands("/", { ...context, busy: true }).some(c => c.name === "stop"));
+ assert.ok(filterSlashCommands("/", { ...context, hasPendingQuestion: true }).some(c => c.name === "hint"));
+ assert.ok(!filterSlashCommands("/", { ...context, concluded: true }).some(c => c.name === "next"));
+ assert.ok(!filterSlashCommands("/", { ...context, kind: "notes", isNotes: true }).some(c => c.name === "next"));
+ assert.ok(!filterSlashCommands("/", { ...context, coursesLoaded: false }).some(c => c.name === "notes"));
+ assert.ok(!filterSlashCommands("/", { ...context, canSend: false }).some(c => c.name === "skip"));
+ assert.deepEqual(parseSlashCommand("/EXPLAIN multiple\nlines")?.args, "multiple\nlines");
+ assert.deepEqual(filterSlashCommands("/plan ", context), []);
+});

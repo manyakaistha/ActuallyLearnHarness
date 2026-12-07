@@ -35,6 +35,7 @@ import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
+import { useSlashCommands } from "./use-slash-commands";
 import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
@@ -1616,8 +1617,25 @@ export function Chat({
 		void syncFromServer();
 	});
 
+	const slashCommands = useSlashCommands({
+		chatId, title: titleText, courseId: coursesContext.membership[chatId] ?? null,
+		context: { kind, busy, hasPlan, hasPendingQuestion: !!pending || !!pendingPlugin, nextReady, retryable, isNotes: kind === "notes", canSend: sendAllowed, coursesLoaded: coursesContext.loaded, hasSideContext: !!sideThread.currentSegmentId },
+		send, text: text => prepareText(text), plan: () => setPlanOpen(true),
+		hint: toggleQuestionThread,
+		side: question => {
+			openSideThread({ anchor: { kind: "composer" } });
+			if (question && sideThread.currentSegmentId) {
+				const thread = sideThread.threads.find(thread => thread.anchor.messageId === sideThread.currentSegmentId);
+				sideThread.saveDraft(thread?.id ?? `side_${sideThread.currentSegmentId}`, question, true);
+			}
+		},
+		rename: commitRename, stop: abortInFlightTurn, retry: retryFailedTurn,
+		clear: () => applyText(""), restore: text => { if (!textRef.current) applyText(text); }, navigate: href => router.push(href),
+	});
+
 	const onSend = () => {
 		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
+		if (slashCommands.submit(textRef.current)) return;
 		if (openingDraftRef.current !== null) { deliverOpeningPrompt(textRef.current.trim(), true); return; }
 		void prepareText();
 	};
@@ -1817,7 +1835,8 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionProgress progress={sessionProgress(kind, planTree, messages, busy, practiceTarget)} onSkip={sendAllowed ? title => { void prepareText(`Skip ahead to ${title}.`); } : undefined} />
+				{slashCommands.ui}
+				<SessionProgress chatId={chatId} progress={sessionProgress(kind, planTree, messages, busy, practiceTarget)} onSkip={sendAllowed ? title => { void prepareText(`Skip ahead to ${title}.`); } : undefined} />
 				{kind === "notes" && <div className="flex shrink-0 flex-wrap gap-3 border-b border-border/50 px-4 py-1.5 text-xs">
 					<button type="button" disabled={!sendAllowed || busy} onClick={() => { void prepareText("Go deeper on the most important concept in these notes, with a worked example."); }} className="text-primary disabled:opacity-40">Go deeper</button>
 					<button type="button" disabled={busy || !messages.length || !coursesContext.loaded} onClick={() => {
@@ -2194,6 +2213,7 @@ export function Chat({
 					}
 					composer={
 						<ChatSessionComposer
+							slashCommands={slashCommands}
 							chatId={chatId}
 							// Stop aborts ANY in-flight turn (stream-reattach wave): the
 							// square renders while a reattached/wake turn runs too — the
