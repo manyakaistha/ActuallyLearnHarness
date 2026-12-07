@@ -222,11 +222,10 @@ export async function initializeMcpRuntime(): Promise<McpRuntimeStatus> {
 		});
 		if (!state.exitHooked) {
 			state.exitHooked = true;
+			// No SIGINT/SIGTERM listeners: adding one disables Node's default
+			// exit-on-signal, so the app server could ignore a quit. The OS
+			// releases the listening socket when the process ends.
 			process.once("exit", closeActiveSync);
-			if (process.env.NODE_ENV !== "test") {
-				process.once("SIGINT", () => { void stopMcpRuntime(); });
-				process.once("SIGTERM", () => { void stopMcpRuntime(); });
-			}
 		}
 	}
 	return reconcileMcpRuntime();
