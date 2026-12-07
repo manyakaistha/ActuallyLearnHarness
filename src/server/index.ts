@@ -77,6 +77,7 @@ export * from "./data-directory.ts";
 
 export { getMcpConfigSnippets } from "./mcp-config.ts";
 
-export { addPaper, paperActivities } from "./paper-dossier.ts";
-export { listPapers, readDossier, readPaperIndex, paperEntry } from "../store/papers.ts";
+export { addPaper, paperActivities, readPaper, listPapers } from "./paper-dossier.ts";
+export { readPaperIndex, paperEntry } from "../store/papers.ts";
 export { paperInput, paperPage, PaperInputError } from "./papers.ts";
+export { DataDirectoryBusyError } from "../store/data-write-gate.ts";

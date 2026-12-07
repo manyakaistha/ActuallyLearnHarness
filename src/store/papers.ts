@@ -30,9 +30,8 @@ export function readPaperIndex(id: string): PaperIndex | null {
 	catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 }
 export function paperEntry(id: string, dossier: Dossier): PaperEntry { return { id, title: dossier.meta.title, status: dossier.status, pageCount: readPaperIndex(id)?.pageCount ?? 0, builtAt: dossier.builtAt, notices: dossier.notices }; }
-export function listPapers(): PaperEntry[] {
+export function listPaperIds(): string[] {
 	const root = path.join(/* turbopackIgnore: true */ PATHS.data, "papers");
-	let ids: string[];
-	try { ids = fs.readdirSync(root); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
-	return ids.filter(isPaperId).flatMap(id => { const d = readDossier(id); return d ? [paperEntry(id, d)] : []; }).sort((a, b) => b.builtAt.localeCompare(a.builtAt));
+	try { return fs.readdirSync(root).filter(isPaperId); }
+	catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
 }

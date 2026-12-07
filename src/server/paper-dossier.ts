@@ -2,138 +2,173 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { Type } from "typebox";
-import { piEngineForSpec } from "../agent/models.ts";
+import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
 import { ROLE_SLOT } from "../core/settings.ts";
 import { stores } from "./stores.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
 import { PATHS } from "../../config.ts";
 import { convertPdf } from "../agent/subagents/pdf-ops.ts";
-import { joinPages, type PdfPage } from "../agent/subagents/pdf-markdown.ts";
+import { joinPages } from "../agent/subagents/pdf-markdown.ts";
 import { getHeadless } from "../agent/subagents/headless.ts";
 import { runPdfReaderAgent } from "../agent/subagents/pdf-reader.ts";
 import { resolvePolicy } from "../agent/tools/file-access.ts";
-import { skeletonSchema, methodSchema, evidenceSchema, type Dossier, type PaperIndex, type PaperEntry } from "../core/contracts/paper.ts";
+import { skeletonPassSchema, methodPassSchema, evidencePassSchema, type Dossier, type PaperIndex, type PaperEntry, type SkeletonPass, type MethodPass, type EvidencePass } from "../core/contracts/paper.ts";
 import { emit } from "../core/events.ts";
 import { beginDataActivity } from "../store/data-write-gate.ts";
-import { paperId, paperDirectory, paperPageName, writePaperFile, readDossier, writeDossier, paperEntry } from "../store/papers.ts";
+import { paperId, paperDirectory, paperPageName, writePaperFile, readDossier, writeDossier, paperEntry, listPaperIds } from "../store/papers.ts";
+import { buildPaperIndex, checkContext, checkSkeleton, checkMethod, checkEvidence, duplicateIds, lintDossier, type CheckContext, type DossierPass } from "./paper-checks.ts";
+import { PaperInputError } from "./paper-error.ts";
+
+export { buildPaperIndex, lintDossier, type DossierPass };
 
 export const MAX_PAPER_BYTES = 25 * 1024 * 1024;
 export const MAX_PAPER_PAGES = 1000;
-export type DossierPass = "skeleton" | "method" | "evidence";
-const schemas = { skeleton: skeletonSchema, method: methodSchema, evidence: evidenceSchema };
+const schemas = { skeleton: skeletonPassSchema, method: methodPassSchema, evidence: evidencePassSchema };
+interface PassOutput { skeleton: SkeletonPass; method: MethodPass; evidence: EvidencePass }
+/** A model gets this many chances to fix what the checks found; after that its
+ *  answer is kept and the remaining problems surface as dossier notices. */
+const SOFT_REJECTIONS = 2;
+const PASS_TIMEOUT_MS = 15 * 60_000;
+// Provider hiccups worth one fresh attempt (Copilot has returned 408 here).
+const TRANSIENT = /\b(408|409|429|5\d\d)\b|timed? ?out|overloaded|fetch failed|network|socket|ECONN|terminated/i;
 export interface PaperBuildOptions {
 	rebuild?: boolean;
 	arxivId?: string;
-	/** Test seam substitutes only the agent; conversion, rendering and storage stay real. */
+	/** Test seam substitutes the whole agent; conversion, rendering and storage stay real. */
 	runPass?: (pass: DossierPass, pdfPath: string, index: PaperIndex) => Promise<unknown>;
+	/** Test seam substitutes only the model; the reader loop and validation stay real. */
+	engine?: PiEngine;
 }
 export interface PaperActivity { paperId: string; phase: string; startedAt: number }
 const globals = globalThis as typeof globalThis & { __lhPaperBuilds?: Map<string, { promise: Promise<Dossier>; activity: PaperActivity }> };
 const builds = () => globals.__lhPaperBuilds ??= new Map();
 export function paperActivities(): PaperActivity[] { return [...builds().values()].map(b => ({ ...b.activity })); }
 
-export function buildPaperIndex(pages: readonly PdfPage[]): PaperIndex {
-	const index: PaperIndex = { pageCount: pages.length, outline: [], references: [], imageOnlyPages: pages.filter(p => p.kind === "image-only").map(p => p.number) };
-	const refs = new Map<string, PaperIndex["references"][number]>();
-	for (const p of pages) {
-		if (p.kind !== "text") continue;
-		for (const line of p.markdown.split("\n")) {
-			const heading = /^(#{1,6})\s+(.+)$/.exec(line);
-			if (heading) index.outline.push({ heading: heading[2]!, level: heading[1]!.length, page: p.number });
-			else {
-				const numbered = /^(\d+(?:\.\d+)*)(?:\.)?\s+([A-Z][^.!?]{2,100})$/.exec(line.trim());
-				if (numbered) index.outline.push({ heading: line.trim(), level: Math.min(6, numbered[1]!.split(".").length), page: p.number });
-				else if (/^(Abstract|References|Appendix)$/i.test(line.trim())) index.outline.push({ heading: line.trim(), level: 1, page: p.number });
-			}
-		}
-		const pattern = /\b(Figure|Fig\.|Table|Eq\.|Equation|Algorithm)\s*\(?([1-9]\d*(?:\.\d+)?|[A-Z]\d+)\)?\b/gi;
-		for (const m of p.markdown.matchAll(pattern)) {
-			const name = m[1]!.toLowerCase();
-			const kind = name.startsWith("fig") ? "figure" : name === "table" ? "table" : name.startsWith("eq") ? "equation" : "algorithm";
-			const number = m[2]!;
-			const lineStart = p.markdown.lastIndexOf("\n", m.index) + 1;
-			const before = p.markdown.slice(lineStart, m.index).replace(/[#*\s]/g, "");
-			const caption = p.markdown.slice(m.index, m.index + 1200).split(/\n\s*\n/)[0]!.trim();
-			const key = `${kind}:${number}`;
-			// Prefer a caption at the start of a paragraph to an in-prose reference.
-			if (!refs.has(key) || before === "") refs.set(key, { kind, number, label: `${kind === "equation" ? "Equation" : kind[0]!.toUpperCase() + kind.slice(1)} ${number}`, page: p.number, caption });
-		}
-		// Display equations are commonly numbered only as "(1)".
-		for (const m of p.markdown.matchAll(/(?:^|\n)[^\n]*?\(([1-9]\d*)\)\s*(?=\n|$)/g)) {
-			const line = m[0].trim();
-			const context = p.markdown.slice(Math.max(0, m.index! - 400), m.index! + m[0].length);
-			if (!/[=∈∑√∏]|softmax/.test(context) || line.length > 300) continue;
-			const number = m[1]!;
-			const key = `equation:${number}`;
-			if (!refs.has(key)) refs.set(key, { kind: "equation", number, label: `Equation ${number}`, page: p.number, caption: line });
-		}
-	}
-	index.references = [...refs.values()].sort((a, b) => a.page - b.page || a.label.localeCompare(b.label, undefined, { numeric: true }));
-	return index;
+/** The dossier as readers should see it: a "building" record that no process is
+ *  building (quit or crash mid-build) is a failed one. */
+export function readPaper(id: string): Dossier | null {
+	const dossier = readDossier(id);
+	if (!dossier || dossier.status !== "building" || builds().has(id)) return dossier;
+	return { ...dossier, status: "failed", notices: [...dossier.notices, "The build was interrupted. Add the paper again to rebuild it."] };
 }
-
-function normalise(text: string): string { return text.normalize("NFKC").replace(/[−–]/g, "-").replace(/(\p{L})-\s*\n\s*(\p{L})/gu, "$1$2").replace(/\u00ad/g, ""); }
-function numbers(text: string): string[] { return normalise(text).match(/(?<![\p{L}\d])[-−]?\d+(?:[.,]\d+)*(?:\s*%|e[-+]?\d+)?/gu)?.map(n => n.replace(/\s/g, "")) ?? []; }
-export function lintDossier(dossier: Dossier, index: PaperIndex, markdown: string): string[] {
-	const notices: string[] = [];
-	const items = [...dossier.claims, ...dossier.components, ...dossier.equations, ...dossier.figures, ...dossier.experiments, ...dossier.ablations, ...dossier.limitations, ...dossier.prerequisites, ...dossier.glossary, dossier.problem];
-	for (const item of items) if (!Number.isInteger(item.page) || item.page < 1 || item.page > index.pageCount) notices.push(`Invalid page ${item.page} on ${"id" in item ? item.id : "glossary/problem"}`);
-	for (const ref of index.references) {
-		if (ref.kind === "algorithm") continue;
-		const found = ref.kind === "equation" ? dossier.equations.some(q => q.label?.match(/\d+(?:\.\d+)?/)?.[0] === ref.number || q.id === `Q${ref.number}`) : dossier.figures.some(f => f.id === `${ref.kind === "figure" ? "F" : "T"}${ref.number}` || f.label.toLowerCase() === ref.label.toLowerCase());
-		if (!found) notices.push(`Missing ${ref.label} (p. ${ref.page})`);
-	}
-	for (const eq of dossier.equations) if (!eq.symbols.length) notices.push(`Missing symbol table for ${eq.id} (p. ${eq.page})`);
-	for (const fig of dossier.figures) if (fig.image !== paperPageName(Math.min(1000, Math.max(1, fig.page)))) notices.push(`Page image mismatch for ${fig.id}`);
-	const source = new Set(numbers(markdown));
-	for (const item of [...dossier.claims, ...dossier.experiments]) {
-		const text = "text" in item ? item.text : item.headlineNumbers;
-		for (const n of new Set(numbers(text))) {
-			if (!source.has(n)) notices.push(`Unverified number ${n} in ${item.id} (p. ${item.page})`);
-		}
-	}
-	const ids = new Set(items.flatMap(i => "id" in i ? [i.id] : []));
-	for (const c of dossier.claims) for (const e of c.evidence) if (!ids.has(e)) notices.push(`Unknown evidence ${e} in ${c.id}`);
-	for (const m of dossier.components) for (const q of m.equations) if (!ids.has(q)) notices.push(`Unknown equation ${q} in ${m.id}`);
-	for (const e of dossier.experiments) for (const c of e.supports) if (!ids.has(c)) notices.push(`Unknown claim ${c} in ${e.id}`);
-	if (!dossier.claims.length || !dossier.components.length) notices.push("Incomplete model output: no claims or method components");
-	return [...new Set(notices)];
+export function listPapers(): PaperEntry[] {
+	return listPaperIds().flatMap(id => {
+		// One damaged record must not hide every other paper.
+		try { const d = readPaper(id); return d ? [paperEntry(id, d)] : []; }
+		catch (error) { console.error(`[paper-dossier] unreadable dossier ${id}`, error); return []; }
+	}).sort((a, b) => b.builtAt.localeCompare(a.builtAt));
 }
 
 function emptyDossier(arxivId?: string): Dossier {
-	return { meta: { title: "Paper", authors: [], year: null, venue: "", ...(arxivId ? { arxivId } : {}) }, problem: { gap: "Pending extraction", priorApproaches: [], whyTheyFail: "Pending extraction", page: 1 }, insight: "Pending extraction", claims: [], components: [], equations: [], figures: [], experiments: [], ablations: [], limitations: [], prerequisites: [], glossary: [], status: "building", notices: [], builtAt: new Date().toISOString() };
+	return { meta: { title: arxivId ? `arXiv ${arxivId}` : "Paper", authors: [], year: null, venue: "", ...(arxivId ? { arxivId } : {}) }, problem: { gap: "Pending extraction", priorApproaches: [], whyTheyFail: "Pending extraction", page: 1 }, insight: "Pending extraction", claims: [], components: [], equations: [], figures: [], experiments: [], ablations: [], limitations: [], prerequisites: [], glossary: [], status: "building", notices: [], builtAt: new Date().toISOString() };
 }
 
-async function modelPass(pass: DossierPass, pdfPath: string, index: PaperIndex, activity: (line: string) => void): Promise<z.infer<(typeof schemas)[DossierPass]>> {
-	const schema = schemas[pass];
-	const prompt = fs.readFileSync(path.join(PATHS.root, "src/agent/prompts/paper-dossier", `${pass}.md`), "utf8");
-	const spec = resolveRoleSpec("pdfReader", stores.settingsStore.readSettings());
-	if (!spec) throw new Error("No model configured for pdfReader; configure the vision model slot.");
-	await refreshConnectionCatalog(spec.provider);
-	const engine = piEngineForSpec(spec, true, undefined, () => stores.settingsStore.readSettings()?.models?.[ROLE_SLOT.pdfReader]?.cacheRetention);
+function passItems(pass: DossierPass, part: PassOutput[DossierPass]): { id: string }[][] {
+	if (pass === "skeleton") { const p = part as SkeletonPass; return [p.claims, p.prerequisites, p.figures]; }
+	if (pass === "method") { const p = part as MethodPass; return [p.components, p.equations]; }
+	const p = part as EvidencePass;
+	return [p.experiments, p.ablations, p.limitations];
+}
+/** Schema plus the one defect no dossier can be stored with. */
+function parsePass<P extends DossierPass>(pass: P, raw: unknown): PassOutput[P] {
+	const part = schemas[pass].parse(raw) as PassOutput[P];
+	const duplicates = duplicateIds(passItems(pass, part).flat());
+	if (duplicates.length) throw new Error(duplicates.join("; "));
+	return part;
+}
+function passProblems(pass: DossierPass, part: PassOutput[DossierPass], claims: SkeletonPass["claims"], ctx: CheckContext): string[] {
+	if (pass === "skeleton") return checkSkeleton(part as SkeletonPass, ctx);
+	if (pass === "method") return checkMethod(part as MethodPass, ctx);
+	return checkEvidence(part as EvidencePass, new Set(claims.map(c => c.id)), ctx);
+}
+
+interface PassContext {
+	pdfPath: string;
+	ctx: CheckContext;
+	claims: SkeletonPass["claims"];
+	engine?: PiEngine;
+	activity: (line: string) => void;
+}
+
+async function modelPass<P extends DossierPass>(pass: P, input: PassContext): Promise<PassOutput[P]> {
+	const prompt = fs.readFileSync(path.join(/* turbopackIgnore: true */ PATHS.root, "src/agent/prompts/paper-dossier", `${pass}.md`), "utf8");
+	let engine = input.engine;
+	if (!engine) {
+		const spec = resolveRoleSpec("pdfReader", stores.settingsStore.readSettings());
+		if (!spec) throw new Error("No model configured for reading PDFs. Choose a Vision model in Settings, then rebuild.");
+		await refreshConnectionCatalog(spec.provider);
+		engine = piEngineForSpec(spec, true, undefined, () => stores.settingsStore.readSettings()?.models?.[ROLE_SLOT.pdfReader]?.cacheRetention);
+	}
 	const resize = engine.model.inputLimits?.images?.resize;
-	const result = await runPdfReaderAgent({ path: pdfPath, question: `${prompt}\n\nDeterministic index: ${JSON.stringify(index)}\n\nReturn the entire requested schema through submit_dossier. Unknown optional metadata can be omitted. Arrays may only be empty if the paper has no corresponding items.` }, {
+	const claims = pass === "evidence"
+		? `\n\nClaims already extracted from this paper (use exactly these ids): ${JSON.stringify(input.claims.map(({ id, kind, text, page }) => ({ id, kind, text, page })))}`
+		: "";
+	let rejections = 0;
+	const result = await runPdfReaderAgent({ path: input.pdfPath, question: `${prompt}${claims}\n\nDeterministic index of the text layer: ${JSON.stringify(input.ctx.index)}\n\nReturn the entire requested schema through submit_dossier. Unknown optional fields can be omitted. Arrays may only be empty if the paper has no corresponding items.` }, {
 		engine,
-		abortSignal: AbortSignal.timeout(10 * 60_000),
+		abortSignal: AbortSignal.timeout(PASS_TIMEOUT_MS),
+		// Every rendered page stays in the request history, so keep each small.
 		imageResize: { maxWidth: Math.min(1600, resize?.maxWidth ?? 1600), maxHeight: Math.min(1600, resize?.maxHeight ?? 1600), maxBytes: Math.min(180_000, resize?.maxBytes ?? 180_000), jpegQuality: resize?.jpegQuality ?? 85 },
-		sourcePolicy: resolvePolicy({ restricted: true, folders: [], files: [fs.realpathSync(pdfPath)] }),
-		maxIterations: 36,
-		onActivity: line => activity(`${pass}: ${line}`),
+		sourcePolicy: resolvePolicy({ restricted: true, folders: [], files: [fs.realpathSync(input.pdfPath)] }),
+		maxIterations: 48,
+		onActivity: line => input.activity(`${pass}: ${line}`),
 		submit: {
-			parameters: Type.Unsafe(z.toJSONSchema(schema)),
+			parameters: Type.Unsafe(z.toJSONSchema(schemas[pass])),
 			validate(raw, rendered) {
-				const parsed = schema.parse(raw);
-				if ("equations" in parsed) for (const q of parsed.equations) {
+				const part = parsePass(pass, raw);
+				if (pass === "method") for (const q of (part as MethodPass).equations) {
 					if (!rendered.has(q.page)) throw new Error(`View equation page ${q.page} with pdf_render BEFORE submitting ${q.id}.`);
 					if (!q.symbols.length) throw new Error(`Provide the symbol table for ${q.id}.`);
 				}
-				return parsed;
+				const problems = passProblems(pass, part, input.claims, input.ctx);
+				if (problems.length && rejections++ < SOFT_REJECTIONS) {
+					input.activity(`${pass}: checks rejected the submission (${problems.length})`);
+					throw new Error(`Checks against the PDF text layer found problems. Verify against the pages, fix them and resubmit the whole answer:\n- ${problems.slice(0, 40).join("\n- ")}`);
+				}
+				return part;
 			},
 		},
 	});
 	if (result.brief.startsWith("PDF failed:")) throw new Error(result.brief);
-	return schema.parse(JSON.parse(result.brief));
+	return parsePass(pass, JSON.parse(result.brief));
+}
+
+async function runPass<P extends DossierPass>(pass: P, input: PassContext, opts: PaperBuildOptions): Promise<PassOutput[P]> {
+	if (opts.runPass) return parsePass(pass, await opts.runPass(pass, input.pdfPath, input.ctx.index));
+	try {
+		return await modelPass(pass, input);
+	} catch (error) {
+		if (!TRANSIENT.test(error instanceof Error ? error.message : String(error))) throw error;
+		input.activity(`${pass}: retrying after a provider error`);
+		return await modelPass(pass, input);
+	}
+}
+
+/** Claim evidence is the union of what the evidence pass linked and what each
+ *  experiment says it supports; both were written with the claim list in hand. */
+function linkClaims(claims: SkeletonPass["claims"], evidence: EvidencePass | undefined): Dossier["claims"] {
+	return claims.map(claim => {
+		const linked = [
+			...(evidence?.claimEvidence.filter(l => l.claim === claim.id).flatMap(l => l.evidence) ?? []),
+			...(evidence?.experiments.filter(e => e.supports.includes(claim.id)).map(e => e.id) ?? []),
+		];
+		return { ...claim, evidence: [...new Set(linked)] };
+	});
+}
+
+async function renderPages(id: string, pageCount: number, activity: (line: string) => void): Promise<void> {
+	const renderer = getHeadless();
+	for (let n = 1; n <= pageCount; n++) {
+		activity(`Rendering page ${n}/${pageCount}`);
+		let png: Buffer | undefined;
+		for (let fitLongSide = 1600; fitLongSide >= 400; fitLongSide = Math.floor(fitLongSide * 0.8)) {
+			png = (await renderer.renderPdfPages(path.join(paperDirectory(id), "paper.pdf"), [n], { fitLongSide, dpi: 200 }))[0]?.png;
+			if (png && png.length < 1024 * 1024) break;
+		}
+		if (!png || png.length >= 1024 * 1024) throw new Error(`Page ${n} cannot fit the image byte limit`);
+		writePaperFile(id, paperPageName(n), png);
+	}
 }
 
 async function build(id: string, bytes: Uint8Array, opts: PaperBuildOptions, activity: (line: string) => void): Promise<Dossier> {
@@ -150,32 +185,38 @@ async function build(id: string, bytes: Uint8Array, opts: PaperBuildOptions, act
 		writePaperFile(id, "index.json", JSON.stringify(index, null, 2));
 		if (!markdown.trim()) throw new Error("OCR not supported (v1)");
 		if (index.imageOnlyPages.length) dossier.notices.push(`OCR not supported (v1): image-only pages ${index.imageOnlyPages.join(", ")}`);
-		const renderer = getHeadless();
-		for (let n = 1; n <= index.pageCount; n++) {
-			activity(`Rendering page ${n}/${index.pageCount}`);
-			let fitLongSide = 1600;
-			let png: Buffer | undefined;
-			while (fitLongSide >= 400) {
-				const images = await renderer.renderPdfPages(path.join(paperDirectory(id), "paper.pdf"), [n], { fitLongSide, dpi: 200 });
-				png = images[0]?.png;
-				if (png && png.length < 1024 * 1024) break;
-				fitLongSide = Math.floor(fitLongSide * 0.8);
-			}
-			if (!png || png.length >= 1024 * 1024) throw new Error(`Page ${n} cannot fit the image byte limit`);
-			writePaperFile(id, paperPageName(n), png);
-		}
-		activity("Reading skeleton, method and evidence");
-		const passes: DossierPass[] = ["skeleton", "method", "evidence"];
-		const results = await Promise.allSettled(passes.map(pass => opts.runPass ? opts.runPass(pass, path.join(paperDirectory(id), "paper.pdf"), index).then(v => schemas[pass].parse(v)) : modelPass(pass, path.join(paperDirectory(id), "paper.pdf"), index, activity)));
-		let successes = 0;
-		for (const [i, result] of results.entries()) {
-			if (result.status === "fulfilled") { dossier = { ...dossier, ...result.value }; successes++; }
-			else dossier.notices.push(`${passes[i]} pass failed: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
-		}
-		if (opts.arxivId) dossier.meta.arxivId = opts.arxivId;
+		await renderPages(id, index.pageCount, activity);
+
+		const input: PassContext = { pdfPath: path.join(paperDirectory(id), "paper.pdf"), ctx: checkContext(index, markdown), claims: [], engine: opts.engine, activity };
+		const ran = new Set<DossierPass>();
+		const failed = (pass: DossierPass, reason: unknown) => { dossier.notices.push(`${pass} pass failed: ${reason instanceof Error ? reason.message : String(reason)}`); };
+		const withImages = (figures: SkeletonPass["figures"]) => figures.map(f => ({ ...f, image: paperPageName(Math.min(f.page, index.pageCount)) }));
+
+		// The skeleton runs first: the evidence pass links to its claim ids.
+		activity("Reading the paper's problem, claims and figures");
+		try {
+			const skeleton = await runPass("skeleton", input, opts);
+			ran.add("skeleton");
+			input.claims = skeleton.claims;
+			dossier = { ...dossier, ...skeleton, claims: linkClaims(skeleton.claims, undefined), figures: withImages(skeleton.figures) };
+			// Readable while still building: probing needs only the prerequisites.
+			writeDossier(id, dossier);
+		} catch (error) { failed("skeleton", error); }
+
+		activity("Reading method and evidence");
+		const [method, evidence] = await Promise.allSettled([runPass("method", input, opts), runPass("evidence", input, opts)]);
+		if (method.status === "fulfilled") { ran.add("method"); dossier = { ...dossier, ...method.value }; }
+		else failed("method", method.reason);
+		if (evidence.status === "fulfilled") {
+			ran.add("evidence");
+			const { claimEvidence: _links, ...found } = evidence.value;
+			dossier = { ...dossier, ...found, claims: linkClaims(input.claims, evidence.value) };
+		} else failed("evidence", evidence.reason);
+
+		if (opts.arxivId) dossier.meta = { ...dossier.meta, arxivId: opts.arxivId };
 		activity("Checking citations, captions, equations and numbers");
-		dossier.notices.push(...lintDossier(dossier, index, markdown));
-		dossier.status = !successes ? "failed" : dossier.notices.length ? "partial" : "ready";
+		dossier.notices.push(...lintDossier(dossier, index, markdown, ran));
+		dossier.status = !ran.size ? "failed" : dossier.notices.length ? "partial" : "ready";
 	} catch (error) {
 		dossier.status = "failed";
 		dossier.notices.push(error instanceof Error ? error.message : String(error));
@@ -186,21 +227,25 @@ async function build(id: string, bytes: Uint8Array, opts: PaperBuildOptions, act
 	return dossier;
 }
 
-/** Returns immediately; callers poll the durable dossier, or await completion in tests. */
+/** Returns immediately; callers poll the durable dossier, or await completion in tests.
+ *  The same bytes reuse a ready or partial dossier; failed ones are built again. */
 export function addPaper(bytes: Uint8Array, opts: PaperBuildOptions = {}): { paper: PaperEntry; completion: Promise<Dossier>; reused: boolean } {
-	if (bytes.length > MAX_PAPER_BYTES) throw new Error("Too large. Max 25 MiB.");
-	if (!Buffer.from(bytes.subarray(0, 5)).equals(Buffer.from("%PDF-"))) throw new Error("Expected a PDF file");
+	if (bytes.length > MAX_PAPER_BYTES) throw new PaperInputError("Too large. Max 25 MiB.");
+	if (!Buffer.from(bytes.subarray(0, 5)).equals(Buffer.from("%PDF-"))) throw new PaperInputError("Expected a PDF file");
 	const id = paperId(bytes);
 	const existing = readDossier(id);
 	const active = builds().get(id);
 	if (active) return { paper: paperEntry(id, existing!), completion: active.promise, reused: true };
-	if (existing && !opts.rebuild && existing.status !== "building") return { paper: paperEntry(id, existing), completion: Promise.resolve(existing), reused: true };
+	if (!opts.rebuild && (existing?.status === "ready" || existing?.status === "partial")) return { paper: paperEntry(id, existing), completion: Promise.resolve(existing), reused: true };
 	const release = beginDataActivity();
 	const activity = { paperId: id, phase: "Starting", startedAt: Date.now() };
 	const report = (phase: string) => { activity.phase = phase; emit("papers-changed", { paperId: id, phase }); emit("activity-changed", {}); };
-	const promise = build(id, new Uint8Array(bytes), opts, report).finally(() => { builds().delete(id); release(); emit("activity-changed", {}); });
-	builds().set(id, { promise, activity });
+	// Registered before the first report so no reader sees an unowned "building".
+	const entry = { activity } as { promise: Promise<Dossier>; activity: PaperActivity };
+	builds().set(id, entry);
+	const settle = () => { builds().delete(id); release(); };
+	entry.promise = build(id, new Uint8Array(bytes), opts, report).finally(() => { settle(); emit("papers-changed", { paperId: id }); emit("activity-changed", {}); });
 	// Persisted build errors are handled above; surface disk failures without unhandled rejections.
-	void promise.catch(error => console.error("[paper-dossier] persistence failed", error));
-	return { paper: paperEntry(id, readDossier(id)!), completion: promise, reused: false };
+	void entry.promise.catch(error => console.error("[paper-dossier] persistence failed", error));
+	return { paper: paperEntry(id, readDossier(id)!), completion: entry.promise, reused: false };
 }

@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { MAX_PAPER_BYTES } from "./paper-dossier.ts";
+import { PaperInputError } from "./paper-error.ts";
 import { paperDirectory, paperPageName, readPaperIndex } from "../store/papers.ts";
 import { sourceDirectory, readBoundedJsonBody } from "./source-organization.ts";
 import { fileAccessPolicy } from "./file-access.ts";
@@ -10,11 +11,12 @@ import { courseStore } from "../store/courses.ts";
 import { chatStore } from "../store/chats.ts";
 import { resolveCourseScope } from "../core/courses.ts";
 
-export class PaperInputError extends Error {}
+export { PaperInputError };
 export function parseArxivId(raw: string): string {
 	let id = raw.trim();
 	if (/^https?:/i.test(id)) {
-		const url = new URL(id);
+		let url: URL;
+		try { url = new URL(id); } catch { throw new PaperInputError("Invalid arXiv URL"); }
 		if (url.protocol !== "https:" || !["arxiv.org", "www.arxiv.org"].includes(url.hostname) || url.port) throw new PaperInputError("Expected an https://arxiv.org URL");
 		id = url.pathname.replace(/^\/(abs|pdf)\//, "").replace(/\.pdf$/, "");
 	}
@@ -23,7 +25,8 @@ export function parseArxivId(raw: string): string {
 }
 export async function fetchArxiv(raw: string): Promise<{ bytes: Uint8Array; arxivId: string }> {
 	const arxivId = parseArxivId(raw);
-	const response = await fetch(`https://arxiv.org/pdf/${arxivId}`, { redirect: "follow", signal: AbortSignal.timeout(60_000) });
+	const response = await fetch(`https://arxiv.org/pdf/${arxivId}`, { redirect: "follow", signal: AbortSignal.timeout(60_000) })
+		.catch((error: unknown) => { throw new PaperInputError(`arXiv PDF fetch failed: ${error instanceof Error ? error.message : String(error)}`); });
 	if (!response.ok || !response.body) throw new PaperInputError(`arXiv PDF fetch failed (${response.status})`);
 	if (Number(response.headers.get("content-length")) > MAX_PAPER_BYTES) { await response.body.cancel(); throw new PaperInputError("Too large. Max 25 MiB."); }
 	const reader = response.body.getReader();
@@ -76,8 +79,10 @@ export async function paperInput(request: Request): Promise<{ bytes: Uint8Array;
 		if (!scope || !scope.sources.has(source.id)) throw new PaperInputError("Source is outside this course");
 		policy = { restricted: true, folders: scope.folders.map(f => f.path) };
 	}
-	const file = resolveSourcePath(source.filePath, resolvePolicy(policy));
-	const handle = await fs.open(file, "r");
+	// Import keeps no copy of a PDF's bytes, so the original must still be there.
+	let handle: Awaited<ReturnType<typeof fs.open>>;
+	try { handle = await fs.open(resolveSourcePath(source.filePath, resolvePolicy(policy)), "r"); }
+	catch (error) { throw new PaperInputError(`The original PDF is not available (${error instanceof Error ? error.message : String(error)}). Upload the file instead.`); }
 	try {
 		const stat = await handle.stat();
 		if (!stat.isFile() || stat.size > MAX_PAPER_BYTES) throw new PaperInputError("Expected a PDF file of at most 25 MiB");
