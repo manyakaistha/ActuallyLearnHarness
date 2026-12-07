@@ -1,3 +1,4 @@
+import type { SessionConclusion } from "./contracts/chat.ts";
 import { derivePlanStatuses, type PlanTree } from "./contracts/plan.ts";
 import type { LhViewMessage } from "./view.ts";
 import { posedPluginQuestionOfPart } from "./tool-parts.ts";
@@ -22,7 +23,7 @@ export interface SessionProgress {
 
 /** Coverage describes transcript checkpoints, never estimated mastery or message counts.
  * Only main-session messages belong here; side conversations have their own history. */
-export function sessionProgress(kind: string | undefined, tree: PlanTree | null | undefined, messages: readonly LhViewMessage[], busy = false, practiceTarget?: number): SessionProgress {
+export function sessionProgress(kind: string | undefined, tree: PlanTree | null | undefined, messages: readonly LhViewMessage[], busy = false, practiceTarget?: number, conclusion?: SessionConclusion): SessionProgress {
 	if (kind === "notes") {
 		const sections: ProgressSection[] = [];
 		for (const message of messages) {
@@ -65,15 +66,17 @@ export function sessionProgress(kind: string | undefined, tree: PlanTree | null 
 		while (sections.length < total) sections.push({ id: `remaining-${sections.length + 1}`, title: `Problem ${sections.length + 1}`, state: "remaining" });
 		return { label: total ? `${covered} / ${total} problems completed${settled > covered ? ` · ${settled - covered} skipped` : ""}` : "Preparing practice…", covered, total, percent: total ? Math.min(100, Math.round(settled / total * 100)) : undefined, sections };
 	}
+	if (!tree?.nodes.length && conclusion) return { label: "Session complete", covered: 0, total: 0, percent: 100, sections: [] };
 	if (!tree?.nodes.length) return { label: "Planning topics…", covered: 0, total: 0, sections: [] };
-	const statuses = derivePlanStatuses(tree, messages);
+	const statuses = derivePlanStatuses(tree, messages, conclusion);
 	const sections = tree.nodes.map(node => {
 		const message = messages.find(m => m.parts.some(p => {
 			const snapshot = posedPluginQuestionOfPart(p);
 			return (snapshot?.variant === "teach" || p.type === "tool-quiz" || p.type === "tool-explain") && ((snapshot?.input ?? p.input) as { nodeId?: string } | undefined)?.nodeId === node.id;
 		}));
-		return { id: node.id, title: node.title, state: statuses.current === node.id ? "current" as const : statuses.visited.has(node.id) ? "covered" as const : "remaining" as const, messageId: message ? anchorOf(message) : undefined };
+		return { id: node.id, title: node.title, state: statuses.skipped?.has(node.id) ? "skipped" as const : statuses.current === node.id ? "current" as const : statuses.visited.has(node.id) ? "covered" as const : "remaining" as const, messageId: message ? anchorOf(message) : undefined };
 	});
 	const covered = sections.filter(s => s.state === "covered").length;
+	if (conclusion) return { label: `Session complete · ${covered} / ${sections.length} topics covered${sections.length > covered ? ` · ${sections.length - covered} skipped` : ""} · 100%`, covered, total: sections.length, percent: 100, sections };
 	return { label: `${covered} / ${sections.length} topics covered · ${Math.round(covered / sections.length * 100)}%`, covered, total: sections.length, percent: Math.round(covered / sections.length * 100), sections };
 }

@@ -244,6 +244,14 @@ function updateSideChats(id: string, update: (threads: SideChatThread[]) => Side
 	return next;
 }
 
+function saveConclusion(id: string, conclusion: ChatRecord["conclusion"]): void {
+	const record = getChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	if (conclusion) record.conclusion = conclusion;
+	else delete record.conclusion;
+	writeChat(record);
+}
+
 export const chatStore: ChatStore = {
 	createChat,
 	getChat,
@@ -251,6 +259,7 @@ export const chatStore: ChatStore = {
 	saveMessages,
 	saveImageSnapshot,
 	saveTree,
+	saveConclusion,
 	saveSettings,
 	renameChat,
 	deleteChat,
