@@ -93,7 +93,9 @@ export function Handouts() {
 			setSeed(null); setLibrary(false); router.push(`/chat/${body.id}`);
 		} catch (error) { setFailure(error instanceof Error ? error.message : "Could not generate handout."); } finally { setBusy(false); }
 	}
-	return <HostDialog open={seed !== null || library} onClose={() => { if (busy) return "blocked"; close(); return "closed"; }} aria-label={library ? "Notes & handouts" : "Make handout"} frame={<div className="max-h-[85dvh] w-[34rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border bg-card p-5 shadow-xl" />}>
+	return <HostDialog open={seed !== null || library} onClose={() => { if (busy) return "blocked"; close(); return "closed"; }} aria-label={library ? "Notes & handouts" : "Make handout"}
+		backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/75 p-4 backdrop-blur-md", "data-testid": "handout-backdrop" }}
+		frame={<div className="max-h-[85dvh] w-[34rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-card p-6 shadow-2xl" />}>
 		{library ? <div className="flex flex-col gap-3"><h2 className="text-lg font-semibold">Notes & handouts</h2><p className="text-sm text-muted-foreground">{courses.activeCourse?.name ?? "All subjects"}</p><button className={`${buttonClass} border`} onClick={() => { setLibrary(false); setSeed({ courseId: courses.activeCourseId ?? undefined }); }}>Make handout</button>
 			{loading && <p>Loading…</p>}{failure && <p role="alert">{failure}</p>}
 			{sessions.filter(s => s.kind === "notes" && (!courses.activeCourseId || s.courseId === courses.activeCourseId)).map(s => <a className="rounded border p-3 text-sm hover:bg-accent" key={s.id} href={`/chat/${s.id}`}>{s.title}<span className="mt-1 block text-xs text-muted-foreground">{s.createdAt.slice(0, 10)} · {s.notesSource ? HANDOUT_TEMPLATES[s.notesSource.template] : "Notes"}</span></a>)}
