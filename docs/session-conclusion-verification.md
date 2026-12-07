@@ -114,6 +114,6 @@ The full-suite command ran with the E2E data and auth environment variables unse
 
 ## Integration contracts
 
-`registerSessionConclusionPreCheck` is exported from `src/server/index.ts`. Its synchronous callback receives the stored `ChatRecord` and returns `{ uncovered: string[] }` or `null`. A nonempty uncovered list blocks teacher and learner conclusion before persistence. Registration returns a disposer. No paper-specific coverage logic is included.
+`registerSessionConclusionPreCheck` is exported from `src/server/index.ts`. Its synchronous callback receives the stored `ChatRecord` and returns `{ uncovered: string[] }` or `null`. A nonempty uncovered list blocks teacher conclusion unless explicitly skipped. Learner conclusion bypasses the coverage guard and records uncovered ids as skipped. Registration returns a disposer. No paper-specific coverage logic is included.
 
 The current chat listens for `lh:session-conclude` with `{ chatId }`. Its end action confirms before calling the learner route. **Make handout** dispatches `lh:handout-open` with `{ chatId }`. Conclusion persists across further messages until the learner reopens the session.

@@ -146,3 +146,4 @@ export * from "./session-digest.ts";
 export * from "./slash-commands.ts";
 
 export * from "./contracts/paper.ts";
+export { paperCoverage } from "./paper-coverage.ts";

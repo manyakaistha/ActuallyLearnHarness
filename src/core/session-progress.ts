@@ -1,3 +1,5 @@
+import type { Dossier } from "./contracts/paper.ts";
+import { paperCoverage } from "./paper-coverage.ts";
 import type { SessionConclusion } from "./contracts/chat.ts";
 import { conclusionAppliesTo, derivePlanStatuses, type PlanTree } from "./contracts/plan.ts";
 import type { LhViewMessage } from "./view.ts";
@@ -23,7 +25,7 @@ export interface SessionProgress {
 
 /** Coverage describes transcript checkpoints, never estimated mastery or message counts.
  * Only main-session messages belong here; side conversations have their own history. */
-export function sessionProgress(kind: string | undefined, tree: PlanTree | null | undefined, messages: readonly LhViewMessage[], busy = false, practiceTarget?: number, conclusion?: SessionConclusion): SessionProgress {
+export function sessionProgress(kind: string | undefined, tree: PlanTree | null | undefined, messages: readonly LhViewMessage[], busy = false, practiceTarget?: number, conclusion?: SessionConclusion, paperDossier?: Dossier | null): SessionProgress {
 	if (kind === "notes") {
 		const sections: ProgressSection[] = [];
 		for (const message of messages) {
@@ -67,6 +69,27 @@ export function sessionProgress(kind: string | undefined, tree: PlanTree | null 
 		return { label: total ? `${covered} / ${total} problems completed${settled > covered ? ` · ${settled - covered} skipped` : ""}` : "Preparing practice…", covered, total, percent: total ? Math.min(100, Math.round(settled / total * 100)) : undefined, sections };
 	}
 	if (!conclusionAppliesTo(tree, conclusion)) conclusion = undefined;
+	if (paperDossier) {
+		const coverage = paperCoverage(tree, messages, paperDossier);
+		const items = [...paperDossier.claims, ...paperDossier.components, ...paperDossier.experiments, ...paperDossier.limitations];
+		const sections: ProgressSection[] = coverage.required.map(id => {
+			const touched = coverage.touched.includes(id);
+			const skipped = conclusion?.skippedNodeIds?.some(skip => skip === id || skip.startsWith(`${id.toLowerCase()}-`));
+			const item = items.find(item => item.id === id)!;
+			const title = "name" in item ? item.name : "text" in item ? item.text : item.setup;
+			const message = messages.find(m => m.role === "assistant" && m.parts.some(p => {
+				const snapshot = posedPluginQuestionOfPart(p);
+				if (p.pluginQuestion !== undefined ? snapshot?.variant !== "teach" : p.type !== "tool-quiz" && p.type !== "tool-explain") return false;
+				const nodeId = ((snapshot?.input ?? p.input) as { nodeId?: unknown } | undefined)?.nodeId;
+				return typeof nodeId === "string" && nodeId.startsWith(`${id.toLowerCase()}-`);
+			}));
+			return { id, title: `${id} — ${title}`, state: skipped ? "skipped" : touched ? "covered" : "remaining", messageId: message?.id };
+		});
+		const total = coverage.required.length;
+		const covered = sections.filter(s => s.state === "covered").length;
+		const percent = conclusion ? 100 : total ? Math.round(covered / total * 100) : undefined;
+		return { label: `${conclusion ? "Session complete · " : ""}${covered} / ${total} paper items touched${conclusion ? ` · ${sections.filter(s => s.state === "skipped").length} skipped` : ""}${percent === undefined ? "" : ` · ${percent}%`}`, covered, total, percent, sections };
+	}
 	if (!tree?.nodes.length && conclusion) return { label: "Session complete", covered: 0, total: 0, percent: 100, sections: [] };
 	if (!tree?.nodes.length) return { label: "Planning topics…", covered: 0, total: 0, sections: [] };
 	const statuses = derivePlanStatuses(tree, messages, conclusion);

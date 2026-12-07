@@ -83,13 +83,14 @@ test("teacher refuses pending and unresolved questions, double conclusion, and u
 	assert.equal((await execute(id)).ok, true);
 	assert.match((await execute(id)).error!, /already concluded/);
 });
-test("server pre-check blocks teacher and learner conclusion with uncovered ids", async () => {
+test("server pre-check blocks teacher while learner conclusion records uncovered ids as skipped", async () => {
 	const id = newChat();
 	const dispose = registerSessionConclusionPreCheck(record => { assert.equal(record.id, id); return { uncovered: ["paper-section-2"] }; });
 	try {
 		assert.deepEqual((await execute(id)).uncovered, ["paper-section-2"]);
-		assert.equal((await route(id, "POST")).status, 409);
-		assert.equal(chatStore.getChat(id)!.conclusion, undefined);
+		assert.equal((await route(id, "POST")).status, 200);
+		assert.ok(chatStore.getChat(id)!.conclusion?.skippedNodeIds?.includes("paper-section-2"));
+		chatStore.saveConclusion(id, undefined);
 	} finally { dispose(); }
 	assert.equal((await execute(id)).ok, true);
 });

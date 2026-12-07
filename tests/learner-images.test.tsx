@@ -544,5 +544,6 @@ describe("image cards", () => {
 
 	it("the registry renders show_image parts with the image card", () => {
 		assert.equal(artifactRenderers.show_image, ImageCard);
+		assert.equal(artifactRenderers.paper_figure, ImageCard);
 	});
 });

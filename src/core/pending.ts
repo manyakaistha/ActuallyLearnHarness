@@ -160,6 +160,10 @@ export function findPendingToolCall(messages: UIMessage[], authority?: string | 
  * renders it as the quiet transcript shimmer.
  */
 const ACTIVITY_LABELS: Record<string, string> = {
+	paper_outline: "Reading the paper outline…",
+	paper_item: "Reading a paper item…",
+	paper_section: "Reading a paper section…",
+	paper_figure: "Showing a paper page…",
 	read: "Reading a file…",
 	ls: "Listing a directory…",
 	find: "Finding files…",

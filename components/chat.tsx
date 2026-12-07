@@ -1,3 +1,4 @@
+import type { Dossier } from "@/src/core";
 "use client";
 import type { SessionConclusion } from "@/src/core";
 
@@ -306,6 +307,7 @@ export function Chat({
 	kind = "teach",
 	practiceTarget,
 	initialConclusion,
+	initialPaperDossier,
 }: {
 	chatId: string;
 	title: string;
@@ -318,6 +320,7 @@ export function Chat({
 	kind?: "teach" | "practice" | "notes";
 	practiceTarget?: number;
 	initialConclusion?: SessionConclusion;
+	initialPaperDossier?: Dossier | null;
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
@@ -335,6 +338,7 @@ export function Chat({
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).
+	const [paperDossier, setPaperDossier] = useState(initialPaperDossier);
 	const [conclusion, setConclusion] = useState(initialConclusion);
 	const [conclusionPending, setConclusionPending] = useState(false);
 	const [conclusionError, setConclusionError] = useState<string>();
@@ -1219,6 +1223,7 @@ export function Chat({
 		if (Array.isArray(record.turns)) setTurns(record.turns);
 		setPricing(record.pricing);
 		setConclusion(record.conclusion);
+		setPaperDossier(record.paperDossier);
 		// The continuation seam (contracts.ts protocol §4): a job result
 		// landing in the record leaves the agent owing a continuation — the
 		// record ENDS on un-consumed results, the dock owns no question, and
@@ -1869,7 +1874,7 @@ export function Chat({
 
 				{slashCommands.ui}
 				{conclusionError && <p role="alert" className="px-4 py-1 text-xs text-destructive">{conclusionError}</p>}
-				<SessionProgress chatId={chatId} {...conclusionActions} progress={sessionProgress(kind, planTree, messages, busy, practiceTarget, conclusion)} onSkip={sendAllowed ? title => { void prepareText(`Skip ahead to ${title}.`); } : undefined} />
+				<SessionProgress chatId={chatId} {...conclusionActions} progress={sessionProgress(kind, planTree, messages, busy, practiceTarget, conclusion, paperDossier)} onSkip={sendAllowed ? title => { void prepareText(`Skip ahead to ${title}.`); } : undefined} />
 				{kind !== "notes" && <div className="flex justify-end px-4 py-1"><button type="button" data-testid="chat-make-handout" className="text-xs text-primary hover:underline" onClick={() => window.dispatchEvent(new CustomEvent("lh:handout-open", { detail: { chatId } }))}>Make handout</button></div>}
 				{kind === "notes" && <div className="flex shrink-0 flex-wrap gap-3 border-b border-border/50 px-4 py-1.5 text-xs">
 					<button type="button" disabled={!sendAllowed || busy} onClick={() => { void prepareText("Go deeper on the most important concept in these notes, with a worked example."); }} className="text-primary disabled:opacity-40">Go deeper</button>

@@ -1,3 +1,5 @@
+import { isPaperId } from "@/src/core";
+import { readDossier } from "@/src/server";
 import { applyCourseAction, chainsForSelection, courseOf, formatChainLine } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
@@ -22,7 +24,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown; courseId?: unknown; practiceTarget?: unknown };
+	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown; courseId?: unknown; practiceTarget?: unknown; paper?: unknown };
 	let courseId: string | null = null;
 	let courseState: ReturnType<typeof stores.courseStore.read> | null = null;
 	if (body.courseId !== undefined && body.courseId !== null) {
@@ -42,7 +44,15 @@ export async function POST(req: Request) {
 	if (body.practiceTarget !== undefined && (kind !== "practice" || typeof body.practiceTarget !== "number" || !Number.isInteger(body.practiceTarget) || body.practiceTarget < 1 || body.practiceTarget > 100)) {
 		return Response.json({ error: "Practice target must be an integer from 1 to 100 for a practice session." }, { status: 400 });
 	}
-	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind, body.practiceTarget as number | undefined);
+	let paper: import("@/src/core").ChatRecord["paper"];
+	if (body.paper !== undefined) {
+		const id = (body.paper as { id?: unknown } | null)?.id;
+		if (kind || typeof id !== "string" || !isPaperId(id)) return Response.json({ error: "Paper requires a teaching session and a valid paper id." }, { status: 400 });
+		const dossier = readDossier(id);
+		if (!dossier) return Response.json({ error: "Paper not found." }, { status: 404 });
+		paper = { id, title: dossier.meta.title };
+	}
+	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind, body.practiceTarget as number | undefined, undefined, paper);
 	if (courseId && courseState) {
 		const next = applyCourseAction(courseState, { action: "assign", sourceId: chat.id, courseId }, { id: "", at: new Date().toISOString() });
 		stores.courseStore.write(next);

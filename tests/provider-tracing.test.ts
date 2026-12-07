@@ -48,6 +48,7 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 			"node_modules/@napi-rs/canvas-*/**/*",
 			"src/agent/prompts/side-chat/*.md",
 			"src/agent/prompts/paper-dossier/*.md",
+			"src/agent/prompts/paper/*.md",
 			"src/agent/image-processing/*.mjs",
 			"src/agent/image-processing/LICENSE",
 			"node_modules/@silvia-odwyer/photon-node/**/*",

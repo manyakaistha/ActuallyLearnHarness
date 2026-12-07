@@ -171,6 +171,10 @@ export interface ChatRecord {
     messages: LhMessage[];
     imageSnapshots?: Record<string, ImageSnapshot>;
     kind?: ChatKind;
+    paper?: {
+        id: string;
+        title: string;
+    };
     notesSource?: SessionNotesSource;
     practiceTarget?: number;
     tree?: PlanTree;
@@ -194,6 +198,9 @@ export interface ChatRecord {
 - [messages](#chatrecord-messages)
 - [imageSnapshots](#chatrecord-imagesnapshots)
 - [kind](#chatrecord-kind)
+- [paper](#chatrecord-paper)
+- [paper.id](#chatrecord-paperid)
+- [paper.title](#chatrecord-papertitle)
 - [notesSource](#chatrecord-notessource)
 - [practiceTarget](#chatrecord-practicetarget)
 - [tree](#chatrecord-tree)
@@ -248,6 +255,29 @@ The session's kind; an absent field reads as teach.
 
 ```ts
 kind?: ChatKind;
+```
+
+### ChatRecord paper
+
+An ordinary teaching session grounded in a saved paper.
+
+```ts
+paper?: {
+    id: string;
+    title: string;
+};
+```
+
+### ChatRecord paper.id
+
+```ts
+id: string;
+```
+
+### ChatRecord paper.title
+
+```ts
+title: string;
 ```
 
 ### ChatRecord notesSource
@@ -405,6 +435,7 @@ export interface ChatSummary {
     createdAt: string;
     updatedAt: string;
     kind: ChatKind;
+    paper?: ChatRecord["paper"];
     notesSource?: SessionNotesSource;
     messageCount: number;
     phase: Phase3;
@@ -414,7 +445,7 @@ export interface ChatSummary {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [Phase3](phases.md#phase3), [SessionNotesSource](contracts-chat.md#sessionnotessource).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatRecord](contracts-chat.md#chatrecord), [ChatSettings](contracts-chat.md#chatsettings), [Phase3](phases.md#phase3), [SessionNotesSource](contracts-chat.md#sessionnotessource).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -423,6 +454,7 @@ export interface ChatSummary {
 - [createdAt](#chatsummary-createdat)
 - [updatedAt](#chatsummary-updatedat)
 - [kind](#chatsummary-kind)
+- [paper](#chatsummary-paper)
 - [notesSource](#chatsummary-notessource)
 - [messageCount](#chatsummary-messagecount)
 - [phase](#chatsummary-phase)
@@ -460,6 +492,12 @@ Normalized kind (absent record field reads as teach).
 
 ```ts
 kind: ChatKind;
+```
+
+### ChatSummary paper
+
+```ts
+paper?: ChatRecord["paper"];
 ```
 
 ### ChatSummary notesSource
