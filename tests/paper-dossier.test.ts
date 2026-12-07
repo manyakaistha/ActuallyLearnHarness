@@ -11,6 +11,7 @@ delete process.env.LH_DATA_CONFIG_FILE;
 const { addPaper, buildPaperIndex, lintDossier, readPaper, listPapers, MAX_PAPER_BYTES } = await import("../src/server/paper-dossier.ts");
 const { readDossier, writeDossier, paperDirectory, readPaperIndex } = await import("../src/store/papers.ts");
 const { parseDossier } = await import("../src/core/contracts/paper.ts");
+const { repeatedResults } = await import("../src/server/paper-checks.ts");
 const { GET: getDossier } = await import("../app/api/papers/[id]/route.ts");
 const { GET: getPage } = await import("../app/api/papers/[id]/pages/[n]/route.ts");
 const { POST, GET: list } = await import("../app/api/papers/route.ts");
@@ -160,6 +161,19 @@ test("lint flags results cited to a page that does not hold them", () => {
 	assert.deepEqual(lintDossier(d, index, markdown), []);
 });
 
+test("flattened powers of ten are flagged, and repeated result rows are listed for the re-read", () => {
+	const markdown = "--- Page 1 ---\n\nCost 2.3 · 1019 FLOPs. 5.75 24.5";
+	const index = buildPaperIndex([textPage("Cost 2.3 · 1019 FLOPs. 5.75 24.5")]);
+	const d = complete(); d.figures = []; d.equations = []; d.components[0]!.equations = []; d.claims[0]!.text = "x";
+	d.experiments[0]!.headlineNumbers = "cost 2.3 · 1019 FLOPs";
+	assert.deepEqual(lintDossier(d, index, markdown), ['Flattened power of ten "· 1019" in E1: write it as 10^N']);
+	d.experiments[0]!.headlineNumbers = "cost 2.3 · 10^19 FLOPs";
+	assert.deepEqual(lintDossier(d, index, "--- Page 1 ---\n\n2.3 10 19"), []);
+	const row = (id: string, effect: string) => ({ id, removed: "x", effect, mechanism: "y", page: 1 });
+	assert.deepEqual(repeatedResults([row("A1", "d_model=256: PPL 5.75, BLEU 24.5"), row("A2", "d_ff=256: PPL 5.75, BLEU 24.5; d_ff=1024: PPL 5.12, BLEU 25.4")]),
+		['A1 "d_model=256: PPL 5.75, BLEU 24.5" and A2 "d_ff=256: PPL 5.75, BLEU 24.5"']);
+});
+
 test("the built dossier is partial when a figure is missing or a page does not exist", async () => {
 	const d = structuredClone(passes); d.skeleton.figures = []; d.skeleton.claims[0]!.page = 42;
 	const result = await addPaper(fixture, { rebuild: true, runPass: async pass => d[pass] }).completion;
@@ -252,6 +266,7 @@ test("model stage: a failed request is resent, and results on a table page need 
 	withTable.runs.push({ text: "Table 1: Scores.", x: 72, y: 560 });
 	const result = await addPaper(tinyPdf([withTable]), { engine: { model: faux.getModel(), streamFn: faux.streamSimple }, retryDelaysMs: [0] }).completion;
 	assert.match(evidenceHistory, /View page 1 \(Table 1\) with pdf_render BEFORE/);
+	assert.match(evidenceHistory, /Not accepted yet\. Look again at the table image\(s\) on page 1/);
 	assert.equal(result.claims.length, 1, "the skeleton survives one failed request");
 	assert.equal(result.experiments.length, 1);
 	assert.equal(result.status, "partial");

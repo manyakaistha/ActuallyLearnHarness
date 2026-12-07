@@ -17,7 +17,7 @@ import { skeletonPassSchema, methodPassSchema, evidencePassSchema, type Dossier,
 import { emit } from "../core/events.ts";
 import { beginDataActivity } from "../store/data-write-gate.ts";
 import { paperId, paperDirectory, paperPageName, writePaperFile, readDossier, writeDossier, paperEntry, listPaperIds } from "../store/papers.ts";
-import { buildPaperIndex, checkContext, checkSkeleton, checkMethod, checkEvidence, duplicateIds, lintDossier, type CheckContext, type DossierPass } from "./paper-checks.ts";
+import { buildPaperIndex, checkContext, checkSkeleton, checkMethod, checkEvidence, duplicateIds, lintDossier, repeatedResults, type CheckContext, type DossierPass } from "./paper-checks.ts";
 import { PaperInputError } from "./paper-error.ts";
 
 export { buildPaperIndex, lintDossier, type DossierPass };
@@ -106,6 +106,7 @@ async function modelPass<P extends DossierPass>(pass: P, input: PassContext): Pr
 		? `\n\nClaims already extracted from this paper (use exactly these ids): ${JSON.stringify(input.claims.map(({ id, kind, text, page }) => ({ id, kind, text, page })))}`
 		: "";
 	let rejections = 0;
+	let reread = false;
 	const result = await runPdfReaderAgent({ path: input.pdfPath, question: `${prompt}${claims}\n\nDeterministic index of the text layer: ${JSON.stringify(input.ctx.index)}\n\nReturn the entire requested schema through submit_dossier. Unknown optional fields can be omitted. Arrays may only be empty if the paper has no corresponding items.` }, {
 		engine,
 		abortSignal: AbortSignal.timeout(PASS_TIMEOUT_MS),
@@ -125,17 +126,28 @@ async function modelPass<P extends DossierPass>(pass: P, input: PassContext): Pr
 				}
 				// Extracted tables lose their columns, so a result can silently move
 				// to another row: table numbers have to be read from the page image.
+				const tablePages = new Set<number>();
 				if (pass === "evidence") {
 					const { experiments, ablations } = part as EvidencePass;
 					for (const item of [...experiments, ...ablations]) {
 						const table = input.ctx.index.references.find(r => r.kind === "table" && r.captioned && r.page === item.page);
-						if (table && !rendered.has(item.page)) throw new Error(`View page ${item.page} (${table.label}) with pdf_render BEFORE submitting ${item.id}, then check every number against its own row and column.`);
+						if (!table) continue;
+						if (!rendered.has(item.page)) throw new Error(`View page ${item.page} (${table.label}) with pdf_render BEFORE submitting ${item.id}, then check every number against its own row and column.`);
+						tablePages.add(item.page);
 					}
 				}
 				const problems = passProblems(pass, part, input.claims, input.ctx);
 				if (problems.length && rejections++ < SOFT_REJECTIONS) {
 					input.activity(`${pass}: checks rejected the submission (${problems.length})`);
 					throw new Error(`Checks against the PDF text layer found problems. Verify against the pages, fix them and resubmit the whole answer:\n- ${problems.slice(0, 40).join("\n- ")}`);
+				}
+				// No text check can tell which column a value sits in, so a table
+				// answer is always read back against the page once.
+				if (tablePages.size && !reread) {
+					reread = true;
+					input.activity(`${pass}: re-checking table rows`);
+					const repeats = repeatedResults((part as EvidencePass).ablations);
+					throw new Error(`Not accepted yet. Look again at the table image(s) on page ${[...tablePages].join(", ")} and check every row you quoted, one at a time: which cells does that row actually print? A blank cell keeps the base row's value, and each result belongs to exactly one row. Delete any row you cannot see in the table, correct the settings and numbers, then resubmit the whole answer.${repeats.length ? `\nThese quote identical results; confirm each is really printed on its own row: ${repeats.join("; ")}` : ""}`);
 				}
 				return part;
 			},

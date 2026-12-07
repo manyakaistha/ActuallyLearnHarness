@@ -145,6 +145,26 @@ function checkResultPage(id: string, text: string, page: number, ctx: CheckConte
 	}
 	return cited * 2 < best.found ? [`${id} cites p. ${page} but its results are on p. ${best.page}`] : [];
 }
+/** The text layer drops superscripts, so 10^19 extracts as "1019" and passes
+ *  the number check while reading as a different quantity. */
+function checkExponents(id: string, text: string): string[] {
+	const flat = /[·×⋅]\s*10\d{1,2}(?![\d^])/.exec(text);
+	return flat ? [`Flattened power of ten "${flat[0]}" in ${id}: write it as 10^N`] : [];
+}
+/** Result clauses that carry the same decimals: sometimes two rows really tie,
+ *  sometimes one row was reported twice under different settings. */
+export function repeatedResults(ablations: EvidencePass["ablations"]): string[] {
+	const seen = new Map<string, string>();
+	const out: string[] = [];
+	for (const a of ablations) for (const clause of a.effect.split(";")) {
+		const key = numberTokens(clause).filter((n) => n.includes(".")).join(" / ");
+		if (!key.includes("/")) continue;
+		const first = seen.get(key);
+		if (first === undefined) seen.set(key, `${a.id} "${clause.trim()}"`);
+		else out.push(`${first} and ${a.id} "${clause.trim()}"`);
+	}
+	return out;
+}
 export function duplicateIds(items: { id: string }[]): string[] {
 	const seen = new Set<string>();
 	return items.flatMap(({ id }) => seen.has(id) ? [`Duplicate item id ${id}`] : (seen.add(id), []));
@@ -198,10 +218,10 @@ export function checkMethod(part: MethodPass, ctx: CheckContext): string[] {
 export function checkEvidence(part: EvidencePass, claimIds: ReadonlySet<string>, ctx: CheckContext): string[] {
 	const out = checkPages([...part.experiments, ...part.ablations, ...part.limitations], ctx);
 	for (const e of part.experiments) {
-		out.push(...checkNumbers(e.id, e.headlineNumbers, e.page, ctx), ...checkResultPage(e.id, e.headlineNumbers, e.page, ctx));
+		out.push(...checkNumbers(e.id, e.headlineNumbers, e.page, ctx), ...checkResultPage(e.id, e.headlineNumbers, e.page, ctx), ...checkExponents(e.id, e.headlineNumbers));
 		for (const c of e.supports) if (!claimIds.has(c)) out.push(`Unknown claim ${c} in ${e.id}`);
 	}
-	for (const a of part.ablations) out.push(...checkNumbers(a.id, a.effect, a.page, ctx), ...checkResultPage(a.id, a.effect, a.page, ctx));
+	for (const a of part.ablations) out.push(...checkNumbers(a.id, a.effect, a.page, ctx), ...checkResultPage(a.id, a.effect, a.page, ctx), ...checkExponents(a.id, a.effect));
 	for (const l of part.limitations) if (l.stated && l.page === undefined) out.push(`Stated limitation ${l.id} cites no page`);
 	const evidence = new Set([...part.experiments, ...part.ablations].map((item) => item.id));
 	for (const link of part.claimEvidence) {
