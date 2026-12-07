@@ -12,8 +12,10 @@
 - [ChatSummary](#chatsummary) — supporting declaration
 - [ExtractionRunUsage](#extractionrunusage) — supporting declaration
 - [ExtractionStageUsage](#extractionstageusage) — supporting declaration
+- [HandoutTemplate](#handouttemplate) — supporting declaration
 - [ImageSnapshot](#imagesnapshot) — supporting declaration
 - [SessionConclusion](#sessionconclusion) — supporting declaration
+- [SessionNotesSource](#sessionnotessource) — supporting declaration
 - [SideChatAnchor](#sidechatanchor) — supporting declaration
 - [SideChatMessage](#sidechatmessage) — supporting declaration
 - [SideChatThread](#sidechatthread) — supporting declaration
@@ -169,6 +171,7 @@ export interface ChatRecord {
     messages: LhMessage[];
     imageSnapshots?: Record<string, ImageSnapshot>;
     kind?: ChatKind;
+    notesSource?: SessionNotesSource;
     practiceTarget?: number;
     tree?: PlanTree;
     conclusion?: SessionConclusion;
@@ -180,7 +183,7 @@ export interface ChatRecord {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionConclusion](contracts-chat.md#sessionconclusion), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionConclusion](contracts-chat.md#sessionconclusion), [SessionNotesSource](contracts-chat.md#sessionnotessource), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -191,6 +194,7 @@ export interface ChatRecord {
 - [messages](#chatrecord-messages)
 - [imageSnapshots](#chatrecord-imagesnapshots)
 - [kind](#chatrecord-kind)
+- [notesSource](#chatrecord-notessource)
 - [practiceTarget](#chatrecord-practicetarget)
 - [tree](#chatrecord-tree)
 - [conclusion](#chatrecord-conclusion)
@@ -244,6 +248,14 @@ The session's kind; an absent field reads as teach.
 
 ```ts
 kind?: ChatKind;
+```
+
+### ChatRecord notesSource
+
+Provenance for an ordinary notes chat generated from saved sessions.
+
+```ts
+notesSource?: SessionNotesSource;
 ```
 
 ### ChatRecord practiceTarget
@@ -393,6 +405,7 @@ export interface ChatSummary {
     createdAt: string;
     updatedAt: string;
     kind: ChatKind;
+    notesSource?: SessionNotesSource;
     messageCount: number;
     phase: Phase3;
     pendingQuestion: boolean;
@@ -401,7 +414,7 @@ export interface ChatSummary {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [Phase3](phases.md#phase3).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [Phase3](phases.md#phase3), [SessionNotesSource](contracts-chat.md#sessionnotessource).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -410,6 +423,7 @@ export interface ChatSummary {
 - [createdAt](#chatsummary-createdat)
 - [updatedAt](#chatsummary-updatedat)
 - [kind](#chatsummary-kind)
+- [notesSource](#chatsummary-notessource)
 - [messageCount](#chatsummary-messagecount)
 - [phase](#chatsummary-phase)
 - [pendingQuestion](#chatsummary-pendingquestion)
@@ -446,6 +460,12 @@ Normalized kind (absent record field reads as teach).
 
 ```ts
 kind: ChatKind;
+```
+
+### ChatSummary notesSource
+
+```ts
+notesSource?: SessionNotesSource;
 ```
 
 ### ChatSummary messageCount
@@ -610,6 +630,14 @@ model: string;
 steps: CallUsage[];
 ```
 
+## HandoutTemplate
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+export type HandoutTemplate = "revision" | "mistakes" | "session" | "cheatsheet";
+```
+
 ## ImageSnapshot
 
 Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
@@ -700,6 +728,54 @@ summary?: string;
 
 ```ts
 skippedNodeIds?: string[];
+```
+
+## SessionNotesSource
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+Session provenance retained by generated notes, independent of model history.
+
+```ts
+export interface SessionNotesSource {
+    kind: "sessions";
+    chatIds: string[];
+    courseId?: string;
+    template: HandoutTemplate;
+}
+```
+
+**Related types:** [HandoutTemplate](contracts-chat.md#handouttemplate).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [kind](#sessionnotessource-kind)
+- [chatIds](#sessionnotessource-chatids)
+- [courseId](#sessionnotessource-courseid)
+- [template](#sessionnotessource-template)
+
+### SessionNotesSource kind
+
+```ts
+kind: "sessions";
+```
+
+### SessionNotesSource chatIds
+
+```ts
+chatIds: string[];
+```
+
+### SessionNotesSource courseId
+
+```ts
+courseId?: string;
+```
+
+### SessionNotesSource template
+
+```ts
+template: HandoutTemplate;
 ```
 
 ## SideChatAnchor

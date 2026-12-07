@@ -79,10 +79,10 @@ test("stdio SDK client exercises every tool and resources without any data write
 	try {
 		await client.connect(transport);
 		const tools = (await client.listTools()).tools;
-		assert.equal(tools.length, 12);
+		assert.equal(tools.length, 13);
 		const args: Record<string, Record<string, unknown>> = {
 			list_courses: {}, get_course: { id: "course_math" }, list_sessions: { course: "course_math", date: "2026-12-01", text: "derivative", limit: 5 },
-			get_session: { id: "chat_teach" }, get_session_results: { id: "chat_teach" }, search_sessions: { text: "slopes" },
+			get_session: { id: "chat_teach" }, get_session_results: { id: "chat_teach" }, get_session_digest: { chatIds: ["chat_teach"] }, search_sessions: { text: "slopes" },
 			list_sources: {}, read_source: { id: "src_text" }, graph_search: { text: "derivative" }, get_graph_node: { id: "n_slope" },
 			list_notes: {}, get_note: { id: "chat_notes" },
 		};
@@ -147,7 +147,7 @@ test("HTTP SDK client requires bearer token and reads over Streamable HTTP", { t
 		assert.equal((await fetch(url, { method: "POST" })).status, 401);
 		assert.equal((await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${token}`, Origin: "https://untrusted.example" } })).status, 403);
 		await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
-		assert.equal((await client.listTools()).tools.length, 12);
+		assert.equal((await client.listTools()).tools.length, 13);
 		assert.equal(JSON.parse(output(await client.callTool({ name: "list_courses", arguments: {} })).text)[0].name, "Math");
 		assert.equal(stdout, ""); console.log("HTTP: unauthenticated 401; cross-origin 403; authenticated SDK read OK; stdout empty");
 	} finally {

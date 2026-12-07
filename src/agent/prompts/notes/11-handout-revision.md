@@ -1,0 +1,1 @@
+Write a Revision handout for the selected sessions. Include key ideas, definitions, grounded worked examples (only where the evidence supports them), a summary Mermaid diagram, and a short self-test. Put the self-test answers in a separate section at the end. Highlight misconceptions and limits of coverage. If no worked example is supported, say so rather than inventing one.

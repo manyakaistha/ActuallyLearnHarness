@@ -137,3 +137,6 @@ export { sessionProgress, type SessionProgress, type ProgressSection } from "./s
 
 export { mcpConfigSnippets } from "./mcp-config.ts";
 export type { DataSyncSettings, DataSyncStatus, DataSyncNotice } from "./contracts/data-sync.ts";
+
+export * from "./handouts.ts";
+export * from "./session-digest.ts";

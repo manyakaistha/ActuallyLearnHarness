@@ -79,3 +79,5 @@ export { getMcpConfigSnippets } from "./mcp-config.ts";
 export { dataSyncStatus, dataSyncRequest, readDataSyncConflict } from "./data-sync-runtime.ts";
 
 export * from "./session-conclusion.ts";
+
+export { listHandouts, generateHandout, getHandoutDigest } from "./handouts.ts";

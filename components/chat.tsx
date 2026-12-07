@@ -1851,6 +1851,7 @@ export function Chat({
 
 				{conclusionError && <p role="alert" className="px-4 py-1 text-xs text-destructive">{conclusionError}</p>}
 				<SessionProgress {...conclusionActions} progress={sessionProgress(kind, planTree, messages, busy, practiceTarget, conclusion)} onSkip={sendAllowed ? title => { void prepareText(`Skip ahead to ${title}.`); } : undefined} />
+				{kind !== "notes" && <div className="flex justify-end px-4 py-1"><button type="button" data-testid="chat-make-handout" className="text-xs text-primary hover:underline" onClick={() => window.dispatchEvent(new CustomEvent("lh:handout-open", { detail: { chatId } }))}>Make handout</button></div>}
 				{kind === "notes" && <div className="flex shrink-0 flex-wrap gap-3 border-b border-border/50 px-4 py-1.5 text-xs">
 					<button type="button" disabled={!sendAllowed || busy} onClick={() => { void prepareText("Go deeper on the most important concept in these notes, with a worked example."); }} className="text-primary disabled:opacity-40">Go deeper</button>
 					<button type="button" disabled={busy || !messages.length || !coursesContext.loaded} onClick={() => {

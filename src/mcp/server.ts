@@ -14,6 +14,8 @@ import { getGraph } from "../core/graph.ts";
 import { resolveCourseScope } from "../core/courses.ts";
 import { sessionMarkdown } from "../core/session-markdown.ts";
 import type { ChatRecord } from "../core/contracts.ts";
+import { sessionDigest } from "../core/session-digest.ts";
+import { handoutRequest, selectHandoutSessions } from "../core/handouts.ts";
 import { sessionResults } from "./results.ts";
 import { page } from "./paging.ts";
 
@@ -116,6 +118,11 @@ export function createMcpServer(storeId: string | null = null): McpServer {
 			: { ...summary(chat), markdown: sessionMarkdown(chat.messages, { title: chat.title, notes: chat.kind === "notes" }) };
 	});
 	register("get_session_results", "Get graded quiz/explain/probe/recall results, confidence, practice outcomes, and ask_user_question answers.", { id: idSchema }, args => sessionResults(session(args.id)));
+	register("get_session_digest", "Get a compact grounded digest including mistakes, coverage and practice outcomes. Use chatIds or courseId.", { chatIds: z.array(idSchema).min(1).max(200).optional(), courseId: idSchema.optional() }, args => {
+		const input = handoutRequest.parse({ chatIds: args.chatIds, courseId: args.courseId, template: "session" });
+		const courses = courseStore.read();
+		return sessionDigest(selectHandoutSessions(input, sessions(), courses), { courses });
+	});
 	register("list_notes", "List notes-kind sessions.", filters, args => listSessions({ ...args, kind: "notes" }));
 	register("get_note", "Get a notes-kind session as Markdown.", { id: idSchema }, args => {
 		const chat = session(args.id, true);
