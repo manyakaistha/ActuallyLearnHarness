@@ -150,6 +150,16 @@ test("lint flags coverage, pages, symbols, captions, quotes, numbers and links",
 	assert.deepEqual(lintDossier(noSymbols, index, markdown), ["Missing symbol table for Q1 (p. 1)"]);
 });
 
+test("lint flags results cited to a page that does not hold them", () => {
+	const markdown = "--- Page 1 ---\n\nLabel smoothing of 0.1 is used.\n\n--- Page 2 ---\n\n0.0 4.67 25.3\n\n0.2 5.47 25.7";
+	const index = buildPaperIndex([textPage("Label smoothing of 0.1 is used."), textPage("0.0 4.67 25.3", 2)]);
+	const d = complete(); d.figures = []; d.equations = []; d.components[0]!.equations = []; d.claims[0]!.text = "x"; d.experiments[0]!.headlineNumbers = "none";
+	d.ablations = [{ id: "A1", removed: "smoothing", effect: "0.0 gives 4.67 and 25.3; 0.2 gives 5.47 and 25.7", mechanism: "Inferred: x", page: 1 }];
+	assert.deepEqual(lintDossier(d, index, markdown), ["A1 cites p. 1 but its results are on p. 2"]);
+	d.ablations[0]!.page = 2;
+	assert.deepEqual(lintDossier(d, index, markdown), []);
+});
+
 test("the built dossier is partial when a figure is missing or a page does not exist", async () => {
 	const d = structuredClone(passes); d.skeleton.figures = []; d.skeleton.claims[0]!.page = 42;
 	const result = await addPaper(fixture, { rebuild: true, runPass: async pass => d[pass] }).completion;
@@ -231,7 +241,7 @@ test("model stage: a failed request is resent, and results on a table page need 
 		if (pass === "skeleton" && turn === 1) return fauxAssistantMessage("", { stopReason: "error", errorMessage: "GitHub Copilot request failed. Check the connection." });
 		if (pass === "method") return fauxAssistantMessage("", { stopReason: "error", errorMessage: "GitHub Copilot usage limit reached." });
 		if (turn === (pass === "skeleton" ? 2 : 1)) return fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "all" })]);
-		const submit = (value: object) => fauxAssistantMessage([fauxToolCall("submit_dossier", value as Record<string, unknown>)]);
+		const submit = (value: object) => fauxAssistantMessage([fauxToolCall("submit_dossier", value as Parameters<typeof fauxToolCall>[1])]);
 		const table = { id: "T1", label: "Table 1", caption: "Table 1: Scores.", page: 1, showsWhat: "Scores", howToRead: "Rows" };
 		if (pass === "skeleton") return submit({ ...passes.skeleton, figures: [...passes.skeleton.figures, table] });
 		evidenceHistory = text;
@@ -261,7 +271,7 @@ test("model stage: the real reader loop views equation pages, is corrected by th
 		log.push(text);
 		const turn = log.length;
 		if (turn === 1) return fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "all" })]);
-		const submit = (value: object) => fauxAssistantMessage([fauxToolCall("submit_dossier", value as Record<string, unknown>)]);
+		const submit = (value: object) => fauxAssistantMessage([fauxToolCall("submit_dossier", value as Parameters<typeof fauxToolCall>[1])]);
 		// skeleton: first answer drops the figure; method: first answer cites an unviewed page.
 		if (pass === "skeleton") return submit(turn === 2 ? { ...passes.skeleton, figures: [] } : passes.skeleton);
 		if (pass === "method") return turn === 3 ? fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "1", dpi: 100 })]) : submit(passes.method);

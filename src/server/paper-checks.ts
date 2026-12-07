@@ -129,6 +129,22 @@ function checkNumbers(id: string, text: string, page: number, ctx: CheckContext)
 	return [...new Set(numberTokens(text))].filter((n) => !ctx.numbers.has(n))
 		.map((n) => `Unverified number ${n} in ${id} (p. ${page}): not in the text layer`);
 }
+/** Results quoted from a table or paragraph should be findable on the page
+ *  cited. Only a clear mismatch counts: most of an item's decimal results are
+ *  on some other page. */
+function checkResultPage(id: string, text: string, page: number, ctx: CheckContext): string[] {
+	const results = [...new Set(numberTokens(text).filter((n) => n.includes(".") && ctx.numbers.has(n)))];
+	if (results.length < 2) return [];
+	let best = { page, found: 0 };
+	let cited = 0;
+	for (const [number, markdown] of ctx.pages) {
+		const present = new Set(numberTokens(markdown));
+		const found = results.filter((n) => present.has(n)).length;
+		if (number === page) cited = found;
+		if (found > best.found) best = { page: number, found };
+	}
+	return cited * 2 < best.found ? [`${id} cites p. ${page} but its results are on p. ${best.page}`] : [];
+}
 export function duplicateIds(items: { id: string }[]): string[] {
 	const seen = new Set<string>();
 	return items.flatMap(({ id }) => seen.has(id) ? [`Duplicate item id ${id}`] : (seen.add(id), []));
@@ -182,10 +198,10 @@ export function checkMethod(part: MethodPass, ctx: CheckContext): string[] {
 export function checkEvidence(part: EvidencePass, claimIds: ReadonlySet<string>, ctx: CheckContext): string[] {
 	const out = checkPages([...part.experiments, ...part.ablations, ...part.limitations], ctx);
 	for (const e of part.experiments) {
-		out.push(...checkNumbers(e.id, e.headlineNumbers, e.page, ctx));
+		out.push(...checkNumbers(e.id, e.headlineNumbers, e.page, ctx), ...checkResultPage(e.id, e.headlineNumbers, e.page, ctx));
 		for (const c of e.supports) if (!claimIds.has(c)) out.push(`Unknown claim ${c} in ${e.id}`);
 	}
-	for (const a of part.ablations) out.push(...checkNumbers(a.id, a.effect, a.page, ctx));
+	for (const a of part.ablations) out.push(...checkNumbers(a.id, a.effect, a.page, ctx), ...checkResultPage(a.id, a.effect, a.page, ctx));
 	for (const l of part.limitations) if (l.stated && l.page === undefined) out.push(`Stated limitation ${l.id} cites no page`);
 	const evidence = new Set([...part.experiments, ...part.ablations].map((item) => item.id));
 	for (const link of part.claimEvidence) {
