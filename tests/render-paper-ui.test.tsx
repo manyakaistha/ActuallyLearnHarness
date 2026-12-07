@@ -367,7 +367,7 @@ describe("PaperPanel tabs, KaTeX equations, figure walkthrough, and page viewer"
 });
 
 describe("Chat header Paper chip, Sidebar badge, and PDF source row action", () => {
-	function prepareChatDom(dom: Parameters<NonNullable<Parameters<typeof mountPluginChrome>[2]>["prepareDom"] & ((d: never) => unknown)>[0]) {
+	function prepareChatDom(dom: Parameters<NonNullable<NonNullable<Parameters<typeof mountPluginChrome>[2]>["prepareDom"]>>[0]) {
 		const prototype = dom.window.HTMLElement.prototype;
 		const saved = [
 			[dom.window, "location"],

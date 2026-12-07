@@ -305,7 +305,7 @@ try {
 	const page = await browser.newPage();
 	await page.setViewport({ width: 1440, height: 1000 });
 	page.setDefaultTimeout(120_000);
-	page.on("pageerror", (err) => pageErrors.push(err.message));
+	page.on("pageerror", (err) => pageErrors.push(err instanceof Error ? err.message : String(err)));
 	page.on("console", (msg) => {
 		if (msg.type() === "error") consoleErrors.push(msg.text());
 	});
@@ -434,9 +434,9 @@ try {
 	await page.click('[data-testid="paper-tab-figures"]');
 	await page.click('[data-testid="paper-figure-card-F1"]');
 	await page.waitForFunction(() => !document.querySelector('[data-testid="paper-panel"]'));
-	await page.waitForFunction((prevCount) => {
-		return (window as unknown as { __walkCheck?: number }).__walkCheck !== prevCount;
-	}, -1).catch(() => {});
+	for (let i = 0; i < 40 && !chatPosts.some((p) => p.chatId === SEEDED_CHAT_ID && p.input?.text === "Walk me through Figure 1"); i++) {
+		await new Promise((r) => setTimeout(r, 50));
+	}
 	assert.ok(
 		chatPosts.some((p) => p.chatId === SEEDED_CHAT_ID && p.input?.text === "Walk me through Figure 1"),
 		`Expected Figure 1 walkthrough message in /api/chat posts, got: ${JSON.stringify(chatPosts)}`,
