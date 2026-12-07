@@ -140,9 +140,19 @@ test("paper figure creates a bounded model image and stored image-card payload, 
 	finally { fs.unlinkSync(link); }
 });
 
+test("panel coverage ticks supporting claims the transcript touched, without making them required", () => {
+	const base = fixtureDossier();
+	const dossier = { ...base, claims: [...base.claims, { ...base.claims[0]!, id: "C6", kind: "supporting" as const }] };
+	const messages = [call("s", "quiz", { type: "check", nodeId: "c6-order" })];
+	const coverage = paperCoverage(tree, messages, dossier);
+	assert.ok(coverage.touchedAny.includes("C6"));
+	assert.ok(!coverage.required.includes("C6"));
+	assert.ok(!coverage.touched.includes("C6"));
+});
+
 test("coverage requires exact dossier prefixes, counts quiz/explain calls, and survives rewrites", () => {
 	const messages = [...answered("m", "m1-mechanism"), call("c", "quiz", { type: "predict", nodeId: "c1-gap" }), call("wrong", "quiz", { type: "check", nodeId: "e10-results" }), call("unprefixed", "explain", { nodeId: "L1" }), call("other", "ask_user_question", { nodeId: "l1-limits" })];
-	assert.deepEqual(paperCoverage(tree, messages, fixtureDossier()), { required, touched: ["C1", "M1"], uncovered: ["E1", "L1"] });
+	assert.deepEqual(paperCoverage(tree, messages, fixtureDossier()), { required, touched: ["C1", "M1"], touchedAny: ["C1", "M1"], uncovered: ["E1", "L1"] });
 	assert.deepEqual(paperCoverage({ ...tree, nodes: [] }, projectView(messages), fixtureDossier()).touched, ["C1", "M1"]);
 	assert.deepEqual(paperCoverage(null, [], fixtureDossier()).required, required);
 	assert.equal(sessionProgress("teach", tree, projectView(messages), false, undefined, undefined, fixtureDossier()).percent, 50);

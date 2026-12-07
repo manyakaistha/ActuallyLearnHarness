@@ -2395,7 +2395,7 @@ export function Chat({
 				{paperOpen && paper && (
 					<PaperPanel
 						paper={paper}
-						coverage={paperDossier ? { coveredIds: paperCoverage(planTree, messages, paperDossier).touched } : null}
+						coverage={paperDossier ? { coveredIds: paperCoverage(planTree, messages, paperDossier).touchedAny } : null}
 						onClose={() => setPaperOpen(false)}
 						onWalkThroughFigure={(msg) => {
 							setPaperOpen(false);

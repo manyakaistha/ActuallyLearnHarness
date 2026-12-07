@@ -6,7 +6,7 @@ import { posedPluginQuestionOfPart } from "./tool-parts.ts";
 
 /** Transcript contact, not mastery: a tagged question touches its dossier item.
  * Keep historical tags through plan rewrites; the transcript is the evidence. */
-export function paperCoverage(_tree: PlanTree | null | undefined, messages: readonly LhMessage[] | readonly LhViewMessage[], dossier: Dossier): { required: string[]; touched: string[]; uncovered: string[] } {
+export function paperCoverage(_tree: PlanTree | null | undefined, messages: readonly LhMessage[] | readonly LhViewMessage[], dossier: Dossier): { required: string[]; touched: string[]; touchedAny: string[]; uncovered: string[] } {
 	const required = [
 		...dossier.claims.filter(c => c.kind === "main"), ...dossier.components,
 		...dossier.experiments, ...dossier.limitations.filter(l => l.stated),
@@ -22,6 +22,13 @@ export function paperCoverage(_tree: PlanTree | null | undefined, messages: read
 			if (typeof nodeId === "string") tags.push(nodeId);
 		}
 	}
-	const touched = required.filter(id => tags.some(tag => tag.startsWith(`${id.toLowerCase()}-`)));
-	return { required, touched, uncovered: required.filter(id => !touched.includes(id)) };
+	const isTouched = (id: string) => tags.some(tag => tag.startsWith(`${id.toLowerCase()}-`));
+	const touched = required.filter(isTouched);
+	// Every dossier item the transcript touched, required or not (supporting
+	// claims, equations, ablations…): what the paper panel ticks.
+	const touchedAny = [
+		...dossier.claims, ...dossier.components, ...dossier.equations, ...dossier.figures,
+		...dossier.experiments, ...dossier.ablations, ...dossier.limitations, ...dossier.prerequisites,
+	].map(item => item.id).filter(isTouched);
+	return { required, touched, touchedAny, uncovered: required.filter(id => !touched.includes(id)) };
 }
