@@ -49,6 +49,7 @@ import { useAppearance } from "./appearance.tsx";
 import { SettingsSection } from "./controls.tsx";
 import { DataDirectorySettings, DataDirectoryStartupGuard } from "./data-directory-settings.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
+import { IntegrationsSection } from "./integrations-section.tsx";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
@@ -72,6 +73,7 @@ const SECTIONS = [
 	{ id: "appearance", label: "Appearance", icon: PaletteIcon },
 	{ id: "graph", label: "Graph", icon: WaypointsIcon },
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
+	{ id: "integrations", label: "Integrations", icon: PlugIcon },
 	{ id: "general", label: "General", icon: SettingsIcon },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"] | "plugins" | "core-plugins" | `plugin:${string}`;
@@ -501,6 +503,7 @@ export function SettingsDialogBody({
 						</p>
 					) : (
 						<div>
+							{active === "integrations" && <IntegrationsSection />}
 							{active === "general" && (
 								<SettingsSection
 									title="General"

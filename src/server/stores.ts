@@ -7,7 +7,7 @@
  */
 
 import { chatStore } from "../store/chats.ts";
-import { graphStore } from "../store/graph.ts";
+import { graphStore, purgeLegacyGraphLedgers } from "../store/graph.ts";
 import { sourceOrganizationStore } from "../store/source-organization.ts";
 import { courseStore } from "../store/courses.ts";
 import { jobStore } from "../store/jobs.ts";
@@ -44,6 +44,8 @@ export function effectiveSettings(): EffectiveSettings {
 // Runtime policy is supplied at the composition root, never imported by agents.
 configureWorkerRequestAdmission(() => effectiveSettings().agent.workerRequestConcurrency);
 
+// App-only maintenance stays out of adapter imports used by read-only consumers.
+purgeLegacyGraphLedgers();
 // Boot: register the custom endpoint (when configured) into piModels(); the
 // POST /api/custom-provider route re-syncs after every connect.
 syncCustomProvider();
