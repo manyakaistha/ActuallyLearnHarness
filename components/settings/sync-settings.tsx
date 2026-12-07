@@ -4,6 +4,10 @@ import type { DataSyncStatus } from "@/src/core";
 import { Button } from "@/components/ui/button";
 import { SettingsRow, SettingsSection, Toggle } from "./controls.tsx";
 
+export function syncToggleDisabled(disabled: boolean, enabled: boolean, remote: string): boolean {
+	return disabled || (!enabled && !remote.trim());
+}
+
 export function SyncSettings() {
 	const [status, setStatus] = useState<DataSyncStatus | null>(null);
 	const [remote, setRemote] = useState("");
@@ -41,7 +45,7 @@ export function SyncSettings() {
 		</label>
 		{status?.enabled && remote.trim() !== status.remote && <Button size="xs" disabled={disabled || !remote.trim()} onClick={() => void post({ action: "configure", enabled: true, remote })}>Connect remote</Button>}
 		<SettingsRow label="Enable sync" hint="Uses your existing git credentials. Learning data is private; choose a repository you trust.">
-			<Toggle label="Enable sync" checked={status?.enabled ?? false} disabled={disabled || !remote.trim()} onChange={enabled => void post({ action: "configure", enabled, ...(enabled ? { remote } : {}) })} />
+			<Toggle label="Enable sync" checked={status?.enabled ?? false} disabled={syncToggleDisabled(disabled, status?.enabled ?? false, remote)} onChange={enabled => void post({ action: "configure", enabled, ...(enabled ? { remote } : {}) })} />
 		</SettingsRow>
 		<SettingsRow label="Pull on startup">
 			<Toggle label="Pull on startup" checked={status?.pullOnStartup ?? true} disabled={disabled} onChange={pullOnStartup => void post({ action: "configure", pullOnStartup })} />

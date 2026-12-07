@@ -78,6 +78,34 @@ test("initial sync, separate local configs, pull and push between two data store
 	clean(f.a); clean(f.b);
 });
 
+test("init ignores and untracks already tracked dictation model files", async t => {
+	const f = await fixture(t);
+	put(f.a, "dictation/models/model.bin", "large model payload");
+	git(f.a, "add", "-f", "dictation/models/model.bin");
+	git(f.a, "config", "user.name", "Sync Test"); git(f.a, "config", "user.email", "sync@example.invalid");
+	git(f.a, "commit", "-m", "existing model");
+	await f.A.init(f.url);
+	assert.equal(git(f.a, "ls-files", "dictation/models/model.bin"), "");
+	assert.equal(git(f.remote, "ls-tree", "-r", "--name-only", "main").includes("dictation/models/model.bin"), false);
+	clean(f.a);
+});
+
+test("an interrupted merge is aborted before sync commits or pushes", async t => {
+	const f = await paired(t);
+	put(f.a, "chats/chat_test.json", record(["m1", "from-a"])); await f.A.push();
+	put(f.b, "chats/chat_test.json", record(["m1", "from-b"]));
+	git(f.b, "add", "chats/chat_test.json"); git(f.b, "commit", "-m", "local divergent edit");
+	git(f.b, "fetch", "origin");
+	assert.throws(() => git(f.b, "merge", "origin/main"));
+	assert.ok(fs.existsSync(path.join(f.b, ".git/MERGE_HEAD")));
+	assert.match(fs.readFileSync(path.join(f.b, "chats/chat_test.json"), "utf8"), /^<<<<<<< /m);
+	await f.B.push();
+	assert.equal(fs.existsSync(path.join(f.b, ".git/MERGE_HEAD")), false);
+	assert.doesNotMatch(git(f.remote, "show", "main:chats/chat_test.json"), /^<<<<<<< |^=======\s*$|^>>>>>>> /m);
+	assert.doesNotMatch(git(f.remote, "log", "--format=%B", "main"), /<<<<<<< |^=======\s*$|^>>>>>>> /m);
+	clean(f.b);
+});
+
 test("prefix chat merge takes longer history and newer scalar fields without a model call", async t => {
 	let calls = 0;
 	const f = await paired(t, async () => { calls++; throw new Error("must not call"); });
@@ -135,17 +163,32 @@ test("JSONL ledgers union-merge using committed gitattributes", async t => {
 	clean(f.b);
 });
 
-test("secret guard refuses even ignored nested credentials and does not push", async t => {
+test("secret guard ignores gitignored files and dirs but refuses a stageable secret", async t => {
 	const f = await paired(t);
+	put(f.a, "x.key", "a Keynote file");
+	fs.mkdirSync(path.join(f.a, "antigravity"), { recursive: true });
+	fs.symlinkSync("/tmp/nonexistent-runtime-target", path.join(f.a, "antigravity", "runtime-link"));
+	await f.A.push();
+	assert.ok(!git(f.a, "ls-files").split("\n").includes("x.key"));
+	fs.writeFileSync(path.join(f.a, ".gitignore"), fs.readFileSync(path.join(f.a, ".gitignore"), "utf8") + "!x.pem\n");
+	put(f.a, "x.pem", "private key");
 	const head = git(f.remote, "rev-parse", "refs/heads/main");
-	for (const name of ["auth.json", "nested/foo-credentials.json", "nested/.env.local"]) {
-		put(f.a, name, "secret");
-		await assert.rejects(f.A.push(), /Secret guard/);
-		assert.match((await f.A.status()).lastError!, /Secret guard/);
-		assert.equal(git(f.remote, "rev-parse", "refs/heads/main"), head);
-		fs.unlinkSync(path.join(f.a, name));
-	}
+	await assert.rejects(f.A.push(), /Secret guard/);
+	assert.match((await f.A.status()).lastError!, /Secret guard/);
+	assert.equal(git(f.remote, "rev-parse", "refs/heads/main"), head);
 	clean(f.a);
+});
+
+test("failed reconnect restores the previous working remote and reports the error", async t => {
+	const f = await paired(t);
+	const original = (await f.A.settings()).remote;
+	const missingRemote = pathToFileURL(path.join(f.root, "missing.git")).href;
+	await assert.rejects(f.A.init(missingRemote), /fetch|remote|fatal/i);
+	const status = await f.A.status();
+	assert.equal(status.enabled, true);
+	assert.equal(status.remote, original);
+	assert.match(status.lastError ?? "", /fetch|remote|fatal/i);
+	assert.equal(git(f.a, "remote", "get-url", "origin"), original);
 });
 
 test("busy data activity refuses pull and push, then releases", async t => {
