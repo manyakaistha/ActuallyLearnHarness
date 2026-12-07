@@ -25,3 +25,31 @@ Deterministic lint checks indexed figure/table/equation coverage, citation page 
 Progress is available in `GET /api/activity` under `papers` (`paperId`, `phase`, `startedAt`). The existing event bus emits `papers-changed` with `paperId`/`phase` and `activity-changed`; clients should refetch authoritative records after events and on reconnect. No source access policy is widened to let the PDF reader read the stored copy: it receives a narrow single-file grant for that app-owned PDF.
 
 OCR, figure-region crops and an embedded PDF viewer are outside v1. When extraction or model reading is incomplete, the copied PDF, Markdown and page images remain available for a degraded teaching path.
+
+## UI
+
+### New-session Paper mode
+
+`/chat/new` includes **Paper** alongside Teach, Practice, and Quick Notes (`?mode=paper` selects it directly, and `?mode=paper&sourceId=src_…` pre-fills an imported PDF source). The Paper draft panel (`components/paper-new-session.tsx`) accepts:
+
+- **Existing:** select from papers returned by `GET /api/papers`, showing inline dossier status (`building`, `ready`, `partial`, `failed`) and any `notices` (live-updated via `papers-changed` / `activity-changed` events).
+- **Upload PDF:** pick or drag-and-drop a `.pdf` file (posted as `multipart/form-data` to `POST /api/papers`).
+- **arXiv:** enter an arXiv ID or `https://arxiv.org/(abs|pdf)/…` URL (validated client-side and posted to `POST /api/papers`).
+- **Goal (optional):** `understand`, `reproduce`, or `critique`.
+
+On start, the UI resolves or creates the paper via `POST /api/papers`, creates a teach session via `POST /api/chats` with `paper: { id, title }` in the active course, and hands off an opening message carrying the chosen goal. Sessions can start immediately while a dossier is still `building`.
+
+### "Study this paper" on PDF source rows
+
+Imported PDF sources in the chain table (`components/chain-table.tsx`) expose a row menu with **Study this paper**, and extracted PDF files in the course panel (`components/course-dialog.tsx`) include a **Study this paper** link, opening `/chat/new?mode=paper&sourceId=…` pre-filled with that source.
+
+### In-session Paper chip, panel, and sidebar badge
+
+- **Header chip & read-only Paper panel:** When `record.paper` is set, `components/chat.tsx` renders a **Paper** chip in the top bar that toggles the session-scoped `PaperPanel` overlay (`components/paper-panel.tsx`) with four tabs:
+  - **Outline:** extracted headings with page links (`p. N`).
+  - **Figures:** thumbnails loaded from `/api/papers/:id/pages/:n`; clicking a figure sends `"Walk me through Figure N"` through the normal message send path.
+  - **Equations:** display math and symbol tables rendered via KaTeX (`components/latex-glyph.tsx`).
+  - **Claims:** claims (`C*`) mapped to evidence IDs (`E*`/`A*`), with coverage ticks behind `coveredPaperItemIds` (`src/core/paper-ui.ts`), ready for R2's `paperCoverage`.
+- **Page viewer & progress:** The panel includes a prev/next page PNG viewer (`/api/papers/:id/pages/:n`) and a live build-progress line updated from `/api/activity` and `papers-changed` events.
+- **Sidebar badge:** `SessionRow` in `components/sidebar.tsx` shows a compact **Paper** badge when `chat.paper` is exposed on the chat list payload.
+

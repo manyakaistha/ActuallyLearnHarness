@@ -50,6 +50,7 @@ export interface PluginProblemDraft { submission: PluginProblemSubmissionState; 
 export interface PluginQuestionAvailability { questionId: string; status: "available" | "unavailable" }
 export interface SessionRecordSnapshot {
 	conclusion?: import("../src/core").SessionConclusion;
+	paper?: import("../src/core").ChatRecord["paper"];
 	pluginProblemAvailability?: PluginProblemAvailability;
 	messages: LhMessage[];
 	turnError?: string;

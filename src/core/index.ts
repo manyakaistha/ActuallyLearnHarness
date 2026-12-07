@@ -144,3 +144,4 @@ export * from "./session-digest.ts";
 export * from "./slash-commands.ts";
 
 export * from "./contracts/paper.ts";
+export * from "./paper-ui.ts";

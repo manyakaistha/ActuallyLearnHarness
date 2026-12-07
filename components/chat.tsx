@@ -67,15 +67,17 @@ import {
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
 	type ChatInput,
+	type ChatRecord,
 	type ChatSettings,
 	type LhMessage,
 	type ModelSlotName,
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
+import { PaperPanel } from "@/components/paper-panel";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowLeftRightIcon, ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowLeftRightIcon, ArrowRightIcon, DumbbellIcon, FileTextIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -306,6 +308,7 @@ export function Chat({
 	kind = "teach",
 	practiceTarget,
 	initialConclusion,
+	initialPaper,
 }: {
 	chatId: string;
 	title: string;
@@ -318,6 +321,7 @@ export function Chat({
 	kind?: "teach" | "practice" | "notes";
 	practiceTarget?: number;
 	initialConclusion?: SessionConclusion;
+	initialPaper?: ChatRecord["paper"];
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
@@ -336,6 +340,7 @@ export function Chat({
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).
 	const [conclusion, setConclusion] = useState(initialConclusion);
+	const [paper, setPaper] = useState(initialPaper);
 	const [conclusionPending, setConclusionPending] = useState(false);
 	const [conclusionError, setConclusionError] = useState<string>();
 	const reattachSettledRef = useRef<() => void>(() => {});
@@ -536,6 +541,7 @@ export function Chat({
 				sideThread: sideThreadOpenRef.current,
 				mermaidFocus: mermaidFocusRef.current !== null || figureFocusRef.current !== null,
 				planOpen: planOpenRef.current,
+				paperOpen: paperOpenRef.current,
 				setupOpen: setupOpenRef.current,
 				pending: pendingRef.current !== null || pluginQuestion !== null,
 				problem: activeProblemRef.current !== null,
@@ -547,6 +553,7 @@ export function Chat({
 			else if (target === "turn") setAbortAsk("turn");
 			else if (target === "mermaid") setMermaidFocus(null);
 			else if (target === "plan") setPlanOpen(false);
+			else if (target === "paper") setPaperOpen(false);
 			// setup closes itself; null = nothing to do — both claimed.
 		};
 		window.addEventListener("lh:kbd-abort-turn", onAbort);
@@ -1219,6 +1226,7 @@ export function Chat({
 		if (Array.isArray(record.turns)) setTurns(record.turns);
 		setPricing(record.pricing);
 		setConclusion(record.conclusion);
+		if (record.paper !== undefined) setPaper(record.paper);
 		// The continuation seam (contracts.ts protocol §4): a job result
 		// landing in the record leaves the agent owing a continuation — the
 		// record ENDS on un-consumed results, the dock owns no question, and
@@ -1327,6 +1335,7 @@ export function Chat({
 	// The live plan popup (wave 4): opened by any transcript plan block, the
 	// top-bar plan chip, and the dock band's marginalia.
 	const [planOpen, setPlanOpen] = useState(false);
+	const [paperOpen, setPaperOpen] = useState(false);
 	// Real plan presence — gates the marginalia's clickable flank. A JSX
 	// element is always truthy; gating on the node alone mounted a phantom
 	// (invisible, clickable) button in the bottom-right whenever a question
@@ -1357,6 +1366,8 @@ export function Chat({
 	figureFocusRef.current = figureFocus;
 	const planOpenRef = useRef(planOpen);
 	planOpenRef.current = planOpen;
+	const paperOpenRef = useRef(paperOpen);
+	paperOpenRef.current = paperOpen;
 	const setupOpenRef = useRef(setupOpen);
 	setupOpenRef.current = setupOpen;
 	// The session's live plan (drives the top-bar chip; the marginalia
@@ -1819,6 +1830,28 @@ export function Chat({
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
+					{paper && (
+						<Hint label={paperOpen ? "Close paper panel" : "Open paper panel"} side="bottom">
+							<button
+								type="button"
+								data-testid="paper-chip"
+								aria-expanded={paperOpen}
+								onClick={(e) => {
+									blurAfterPointerClick(e);
+									setPaperOpen((open) => !open);
+								}}
+								className={cn(
+									"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
+									paperOpen
+										? "border-border bg-accent text-foreground"
+										: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
+								)}
+							>
+								<FileTextIcon className="size-3.5 text-primary" aria-hidden />
+								Paper
+							</button>
+						</Hint>
+					)}
 					{planTree && (
 						<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
 							<button
@@ -2346,6 +2379,16 @@ export function Chat({
 					/>
 				)}
 				{planOpen && <PlanPopup {...conclusionActions} conclusion={conclusion} messages={messages} onClose={() => setPlanOpen(false)} />}
+				{paperOpen && paper && (
+					<PaperPanel
+						paper={paper}
+						onClose={() => setPaperOpen(false)}
+						onWalkThroughFigure={(msg) => {
+							setPaperOpen(false);
+							void prepareText(msg);
+						}}
+					/>
+				)}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover
@@ -2427,7 +2470,7 @@ export function Chat({
  *  then the session overlays (mermaid paints above plan — later in DOM),
  *  then setup (self-closing — the gate only must not fire), then the
  *  2026-10-02 abort chain proper (question before turn). */
-export type EscAbortTarget = "side-thread" | "mermaid" | "plan" | "setup" | "question" | "problem" | "turn" | null;
+export type EscAbortTarget = "side-thread" | "mermaid" | "plan" | "paper" | "setup" | "question" | "problem" | "turn" | null;
 	/**
  * Does the opening topic still owe its first send? The topic is the
  * server's ?prompt= or the sessionStorage stash. The gate is "no real
@@ -2449,6 +2492,7 @@ export function escAbortTarget(s: {
 	sideThread?: boolean;
 	mermaidFocus: boolean;
 	planOpen: boolean;
+	paperOpen?: boolean;
 	setupOpen: boolean;
 	pending: boolean;
 	/** An active practice problem (practice sessions, 2026-10-04): Esc
@@ -2463,6 +2507,7 @@ export function escAbortTarget(s: {
 	if (s.sideThread) return "side-thread";
 	if (s.mermaidFocus) return "mermaid";
 	if (s.planOpen) return "plan";
+	if (s.paperOpen) return "paper";
 	if (s.setupOpen) return "setup";
 	if (s.pending) return "question";
 	if (s.problem) return "problem";

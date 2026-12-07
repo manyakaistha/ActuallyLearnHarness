@@ -27,6 +27,7 @@ export default async function ChatPage({
 			kind={chat.kind ?? "teach"}
 			practiceTarget={chat.practiceTarget}
 			initialConclusion={chat.conclusion}
+			initialPaper={chat.paper}
 			// Wave D: the record IS native agent history — the client view is
 				// derived app-side (core/view.ts projectView; GET serves the same
 				// native messages).

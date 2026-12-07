@@ -18,7 +18,8 @@ import { ComposerActions, NodePickerControl } from "@/components/composer-action
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
 import { courseQueryParam, useCourseAttachTarget, useCourses } from "@/components/courses";
-import type { ChatSettings, GraphSnapshot } from "@/src/core";
+import { PaperDraftCard, resolvePaperForSession, usePaperDraft, validatePaperDraftInput } from "@/components/paper-new-session";
+import { buildPaperOpeningMessage, type ChatSettings, type GraphSnapshot } from "@/src/core";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
  *  bar lifts — resolved nodes as the learner SAW them at pick time. */
@@ -47,15 +48,17 @@ const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 export async function startDraftSession(
 	text: string,
 	fetchLike: typeof fetch,
-	mode?: "practice" | "notes",
+	mode?: "practice" | "notes" | "paper",
 	picks?: readonly DraftPick[],
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
 	courseId?: string | null,
 	practiceTarget = 5,
+	paper?: { id: string; title: string },
 ): Promise<string | null> {
 	const t = text.trim();
 	if (!t) return null;
+	if (mode === "paper" && !paper) return null;
 	const coursePart = courseId !== undefined ? { courseId } : {};
 	// THE PICKS RIDE THE CREATE (owner round 10): a practice draft seeded
 	// from the pick bar creates its session WITH the graph context — the
@@ -64,7 +67,9 @@ export async function startDraftSession(
 	return starter.start(
 		mode === "practice"
 			? { title: t, kind: "practice", practiceTarget, ...coursePart, ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
-			: { title: t, ...(mode === "notes" ? { kind: "notes" as const } : {}), ...coursePart },
+			: mode === "paper" && paper
+				? { title: t, paper: { id: paper.id, title: paper.title }, ...coursePart }
+				: { title: t, ...(mode === "notes" ? { kind: "notes" as const } : {}), ...coursePart },
 		fetchLike,
 		settingsIdentity,
 	);
@@ -89,6 +94,8 @@ export function DraftShell({
 	onClearPicks,
 	onStageSessionFiles,
 	overlay,
+	paperPanel,
+	canSendOverride,
 }: {
 	busy: boolean;
 	text: string;
@@ -99,7 +106,7 @@ export function DraftShell({
 	/** The practice draft (owner, 2026-10-04): ?mode=practice — the
 	 *  created session carries kind:"practice" and the copy changes
 	 *  (the practice agent opens; no probing). */
-	mode?: "teach" | "practice" | "notes";
+	mode?: "teach" | "practice" | "notes" | "paper";
 	/** The first-run CTA (fix wave chunk B): the same "Set up your models"
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
@@ -118,6 +125,8 @@ export function DraftShell({
 	 *  the graph view (the overlay fills its column, never the sidebar).
 	 *  Passed as a node so the pick state stays in NewSession. */
 	overlay?: ReactNode;
+	paperPanel?: ReactNode;
+	canSendOverride?: boolean;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const pathname = usePathname();
@@ -140,7 +149,7 @@ export function DraftShell({
 	// round, owner 2026-10-01): the spoken text is deferred in the run's
 	// buffer — Enter must reach the finish-first send, not be gated out by
 	// an empty textarea. Nothing said → the send no-ops.
-	const canSend = text.trim().length > 0 || dictation.active;
+	const canSend = canSendOverride ?? (text.trim().length > 0 || dictation.active);
 	/* FINISH DICTATION FIRST (owner, 2026-10-01): stop the run, let the
 	 * last finals land through onChange, THEN call the parent's send —
 	 * which reads its REF mirror, so the post-await timing of React's
@@ -187,11 +196,15 @@ export function DraftShell({
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
 								<ConversationEmptyState
-									title={mode === "notes" ? "Quick revision notes" : mode === "practice" ? "New practice session" : "New session"}
+									title={mode === "notes" ? "Quick revision notes" : mode === "practice" ? "New practice session" : mode === "paper" ? "Study a research paper" : "New session"}
 									description={
-										mode === "notes" ? "Get a concise study sheet immediately. Attach sources or choose a course for grounded revision." : mode === "practice"
-											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
-											: "The teacher will open by probing what you already know."
+										mode === "notes"
+											? "Get a concise study sheet immediately. Attach sources or choose a course for grounded revision."
+											: mode === "practice"
+												? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
+												: mode === "paper"
+													? "Choose an existing paper, upload a PDF, or paste an arXiv link. You can start while the dossier builds."
+													: "The teacher will open by probing what you already know."
 									}
 								/>
 							</ConversationContent>
@@ -199,6 +212,7 @@ export function DraftShell({
 						<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 						<div className="bg-background pb-4">
 							<div className={DOCK}>
+								{paperPanel}
 								<ComposerActions
 									picker={(picks.length > 0 || mode === "practice") && (
 										<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} />
@@ -223,7 +237,7 @@ export function DraftShell({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={mode === "notes" ? "What topic should the revision sheet cover?" : mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										placeholder={mode === "notes" ? "What topic should the revision sheet cover?" : mode === "practice" ? "What do you want to practice?" : mode === "paper" ? "Optional: what do you want to focus on?" : "What do you want to learn?"}
 									/>
 								</div>
 								<StatsBar
@@ -250,9 +264,27 @@ export function DraftShell({
 	);
 }
 
-export function NewSession({ initialConfigured, mode: initialMode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" | "notes" }) {
+export function NewSession({
+	initialConfigured,
+	mode: initialMode = "teach",
+	initialPaperSourceId,
+	initialPaperSourcePath,
+	initialPaperSourceLabel,
+}: {
+	initialConfigured: boolean;
+	mode?: "teach" | "practice" | "notes" | "paper";
+	initialPaperSourceId?: string;
+	initialPaperSourcePath?: string;
+	initialPaperSourceLabel?: string;
+}) {
 	const router = useRouter();
 	const [mode, setMode] = useState(initialMode);
+	const paperDraft = usePaperDraft({
+		active: mode === "paper",
+		initialSourceId: initialPaperSourceId,
+		initialSourcePath: initialPaperSourcePath,
+		initialSourceLabel: initialPaperSourceLabel,
+	});
 	const [density, setDensity] = useState("Structured Summary");
 	const [practiceTarget, setPracticeTarget] = useState(5);
 	const { filter, activeCourseId, revision, refresh: refreshCourses, mutate: mutateCourses } = useCourses();
@@ -345,7 +377,16 @@ export function NewSession({ initialConfigured, mode: initialMode = "teach" }: {
 
 	const send = useCallback(() => {
 		const draft = textRef.current.trim();
-		if (!draft || startingRef.current) return;
+		if (mode === "paper") {
+			if (startingRef.current) return;
+			const valid = validatePaperDraftInput(paperDraft.state);
+			if (!valid.ok) {
+				paperDraft.setError(valid.error);
+				return;
+			}
+		} else if (!draft || startingRef.current) {
+			return;
+		}
 		if (!configured) {
 			setSetupOpen(true);
 			return;
@@ -369,18 +410,29 @@ export function NewSession({ initialConfigured, mode: initialMode = "teach" }: {
 		setBusy(true);
 		setStartError(false);
 		setAttachError("");
+		if (mode === "paper") paperDraft.setError("");
 		void (async () => {
 			let chatCreated = false;
+			let paperResolved = mode !== "paper";
 			try {
+				let opening = mode === "notes" ? `${draft}\n\nRevision density: ${density}` : draft;
+				let paperStamp: { id: string; title: string } | undefined;
+				if (mode === "paper") {
+					const resolved = await resolvePaperForSession({ state: paperDraft.state, courseId: activeCourseId });
+					paperResolved = true;
+					paperStamp = { id: resolved.id, title: resolved.title };
+					opening = buildPaperOpeningMessage(resolved.title, paperDraft.state.goal, draft);
+				}
 				const target = await startDraftSession(
-					mode === "notes" ? `${draft}\n\nRevision density: ${density}` : draft,
+					opening,
 					fetch,
-					mode === "practice" || mode === "notes" ? mode : undefined,
+					mode === "practice" || mode === "notes" || mode === "paper" ? mode : undefined,
 					mode === "practice" ? picksRef.current : undefined,
 					starterRef.current,
 					JSON.stringify(catalog?.slots.strong),
 					activeCourseId,
 					practiceTarget,
+					paperStamp,
 				);
 				if (!target) {
 					startingRef.current = false;
@@ -402,17 +454,18 @@ export function NewSession({ initialConfigured, mode: initialMode = "teach" }: {
 			} catch (err) {
 				startingRef.current = false;
 				setBusy(false);
-				if (chatCreated) setAttachError(err instanceof Error ? err.message : String(err));
+				if (!paperResolved) paperDraft.setError(err instanceof Error ? err.message : String(err));
+				else if (chatCreated) setAttachError(err instanceof Error ? err.message : String(err));
 				else setStartError(true);
 			}
 		})();
-	}, [router, configured, zeroKeys, catalog, mode, density, practiceTarget, activeCourseId, refreshCourses, mutateCourses]);
+	}, [router, configured, zeroKeys, catalog, mode, density, practiceTarget, activeCourseId, refreshCourses, mutateCourses, paperDraft]);
 
 	return (
 		<>
 			<div className="fixed left-1/2 top-16 z-20 flex -translate-x-1/2 flex-wrap gap-2 rounded-xl bg-background/95 p-2 shadow-sm">
                 <label className="text-sm">Session <select aria-label="Session mode" value={mode} onChange={e => setMode(e.target.value as typeof mode)} className="rounded-md border bg-background p-1">
-                  <option value="teach">Teach</option><option value="practice">Practice</option><option value="notes">Quick Notes</option>
+                  <option value="teach">Teach</option><option value="practice">Practice</option><option value="notes">Quick Notes</option><option value="paper">Paper</option>
                 </select></label>
                 {mode === "practice" && <label className="text-sm">Problems <input aria-label="Practice target" type="number" min={1} max={100} value={practiceTarget} onChange={e => setPracticeTarget(Math.min(100, Math.max(1, Number(e.target.value) || 1)))} className="w-16 rounded-md border bg-background p-1" /></label>}
                 {mode === "notes" && <select aria-label="Notes density" value={density} onChange={e => setDensity(e.target.value)} className="rounded-md border bg-background p-1 text-sm">
@@ -427,6 +480,22 @@ export function NewSession({ initialConfigured, mode: initialMode = "teach" }: {
 				onChange={applyText}
 				onSend={send}
 				mode={mode}
+				canSendOverride={mode === "paper" ? true : undefined}
+				paperPanel={mode === "paper" ? (
+					<PaperDraftCard
+						state={paperDraft.state}
+						loadingPapers={paperDraft.loadingPapers}
+						busy={busy}
+						error={paperDraft.error}
+						activityPhase={paperDraft.activityPhase}
+						onTabChange={paperDraft.setTab}
+						onSelectPaper={paperDraft.setSelectedPaperId}
+						onFileChange={paperDraft.setFile}
+						onArxivChange={paperDraft.setArxivInput}
+						onGoalChange={paperDraft.setGoal}
+						onStart={send}
+					/>
+				) : undefined}
 				picks={picks}
 				onOpenPicker={openPicker}
 				onClearPicks={() => applyPicks([])}

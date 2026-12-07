@@ -358,6 +358,14 @@ export function SessionRow({
 			{(chat.kind ?? "teach") === "practice" && (
 				<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label="Practice session" />
 			)}
+			{chat.paper && (
+				<span
+					data-testid="session-paper-badge"
+					className="shrink-0 rounded-full border border-border/80 px-1.5 py-0.5 font-ui text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
+				>
+					Paper
+				</span>
+			)}
 		</button>
 	);
 }

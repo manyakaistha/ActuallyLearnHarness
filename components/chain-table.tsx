@@ -54,19 +54,21 @@
  * Read-only toward the graph.
  */
 
+import Link from "next/link";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
 	ChevronDownIcon,
 	ChevronUpIcon,
 	BookIcon,
 	BookOpenIcon,
+	EllipsisIcon,
 	FolderPlusIcon,
 	Trash2Icon,
 	ListTreeIcon,
 	SearchIcon,
 	XIcon,
 } from "lucide-react";
-import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
+import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, isPdfFilename, sourceFileLabel, studyPaperHref } from "@/src/core";
 import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
@@ -74,6 +76,7 @@ import { useServerEvent, useServerResync } from "./server-events";
 import { courseQueryParam, useCourses } from "./courses";
 import { TopBar } from "@/components/top-bar";
 import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
+import { MenuShell } from "./menu-shell";
 import { DeleteSourceDialog } from "@/components/delete-source-dialog";
 import { LatexGlyph } from "@/components/latex-glyph";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -455,6 +458,9 @@ export function ChainTableBody({
 									: <span className={`min-w-0 flex-1 truncate text-sm font-medium${empty ? " text-muted-foreground/60" : ""}`}>{group.label ?? <span className="text-muted-foreground/60">unlabeled</span>}</span>}
 								{group.kind === "notes" && <span className="text-[11px] uppercase tracking-widest text-muted-foreground/60">notes</span>}
 								{group.kind === "notes" && group.birth && !selectMode && <SourceCourseSelect sourceId={group.birth} />}
+								{group.kind === "notes" && group.birth && !selectMode && isPdfFilename(sourceRecords.get(group.birth)?.filePath ?? fileSources[group.birth]) && (
+									<SourceRowMenu sourceId={group.birth} label={group.label} onNavigate={onClose} />
+								)}
 								<TreeCell widthClassName="w-14" align="right" className="text-xs tabular-nums text-muted-foreground">
 									{group.nodeIds.length}
 								</TreeCell>
@@ -638,6 +644,55 @@ export function ChainTableBody({
 				</div>
 			)}
 		</div>
+	);
+}
+
+function SourceRowMenu({ sourceId, label, onNavigate }: { sourceId: string; label: string | null; onNavigate?: () => void }) {
+	const [open, setOpen] = useState(false);
+	const anchorRef = useRef<HTMLButtonElement>(null);
+	return (
+		<>
+			<button
+				ref={anchorRef}
+				type="button"
+				aria-label={`Source actions for ${label ?? sourceId}`}
+				aria-expanded={open}
+				data-testid={`source-row-menu-${sourceId}`}
+				onClick={(e) => {
+					e.stopPropagation();
+					setOpen((prev) => !prev);
+				}}
+				className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+			>
+				<EllipsisIcon className="size-3.5" aria-hidden />
+			</button>
+			{open && (
+				<MenuShell
+					anchorRef={anchorRef}
+					testid={`source-row-menu-popup-${sourceId}`}
+					preferredSide="down"
+					align="right"
+					onClose={() => {
+						setOpen(false);
+						return "closed";
+					}}
+					menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-1.5 text-xs shadow-xl"
+				>
+					<Link
+						href={studyPaperHref(sourceId, label)}
+						data-testid={`source-study-paper-${sourceId}`}
+						onClick={(e) => {
+							e.stopPropagation();
+							setOpen(false);
+							onNavigate?.();
+						}}
+						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+					>
+						Study this paper
+					</Link>
+				</MenuShell>
+			)}
+		</>
 	);
 }
 
