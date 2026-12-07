@@ -2,6 +2,7 @@
 
 ## User guides
 
+- [Personal fork features](fork-features.md) — features added in this fork on top of upstream LearnHarness.
 - [Getting started](getting-started.md) — connections, models, sessions, dictation, files, and notes imports.
 - [Keyboard shortcuts](keyboard.md) — defaults, rebinding, and navigation.
 - [Claude Code](claude-code.md) — use an installed CLI and troubleshoot its connection.
