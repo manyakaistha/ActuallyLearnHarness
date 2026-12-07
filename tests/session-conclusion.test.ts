@@ -126,3 +126,56 @@ test("both routes refuse busy turns and POST validates the body", async () => {
 	const practice = chatStore.createChat("Practice stays separate", "practice");
 	assert.equal((await route(practice.id, "POST")).status, 400);
 });
+
+// ── review-1 #10/#11: a conclusion belongs to the plan it was made against ───
+test("a conclusion made against one plan is ignored for a rewritten plan (derivation, progress, digest-safe)", async () => {
+	const id = newChat();
+	assert.equal((await execute(id)).ok, true);
+	const saved = chatStore.getChat(id)!;
+	assert.ok(saved.conclusion?.planKey, "conclusion stores the plan identity");
+	const rewritten = { version: 1, nodes: [{ id: "fresh-a", title: "Fresh A" }, { id: "fresh-b", title: "Fresh B" }], edges: [{ from: "fresh-a", to: "fresh-b" }] };
+	const view = projectView(saved.messages);
+	for (const statuses of [derivePlanStatuses(rewritten, view, saved.conclusion), derivePlanStatusesLh(rewritten, saved.messages, saved.conclusion)]) {
+		assert.equal(statuses.concluded, undefined);
+		assert.ok(rewritten.nodes.every(n => derivedNodeStatus(statuses, n.id) === "upcoming"));
+	}
+	const progress = sessionProgress("teach", rewritten, view, false, undefined, saved.conclusion);
+	assert.doesNotMatch(progress.label, /Session complete/); assert.equal(progress.covered, 0);
+	assert.equal(sessionProgress("teach", saved.tree, view, false, undefined, saved.conclusion).percent, 100, "still complete for its own plan");
+});
+test("plan_init after a conclusion reopens the session, including one concluded before any plan existed", async () => {
+	const { planTools } = await import("../src/agent/tools/plan.ts");
+	for (const withPlan of [true, false]) {
+		const chat = chatStore.createChat("Plan rewritten after conclusion");
+		if (withPlan) chatStore.saveTree(chat.id, syntheticSession().tree!);
+		assert.equal((await execute(chat.id, { summary: "Early stop" })).ok, true);
+		assert.ok(chatStore.getChat(chat.id)!.conclusion);
+		const events: string[] = [];
+		const dispose = subscribe(event => { if (event.type === "record-changed") events.push(event.chatId); });
+		try {
+			const result = await planTools({ chatId: chat.id, chatStore }).plan_init!.execute("t", { mermaid: "graph TD\n  new-a[New A] --> new-b[New B]\n" });
+			assert.equal((result.details as { ok: boolean }).ok, true);
+		} finally { dispose(); }
+		const record = chatStore.getChat(chat.id)!;
+		assert.equal(record.conclusion, undefined);
+		assert.deepEqual(events, [chat.id]);
+		const progress = sessionProgress("teach", record.tree, projectView(record.messages), false, undefined, record.conclusion);
+		assert.doesNotMatch(progress.label, /Session complete/);
+	}
+});
+test("compaction never persists conclusion-derived status text, so Reopen cannot leave a stale summary", async () => {
+	const { ensureCompacted } = await import("../src/server/compaction.ts");
+	const { newUserMessage } = await import("../src/core/index.ts");
+	const id = newChat();
+	assert.equal((await execute(id, { summary: "Stopped early", skippedNodeIds: ["topic-3"] })).ok, true);
+	const record = chatStore.getChat(id)!;
+	chatStore.saveMessages(id, [...record.messages, newUserMessage(`big: ${"x".repeat(400 * 1024)}`), newUserMessage(`big: ${"y".repeat(400 * 1024)}`), newUserMessage("recent")]);
+	let prompt = "";
+	await ensureCompacted({ chatStore, engine: { model: { provider: "faux", id: "t", contextWindow: 1_000_000 } } as never, modelId: "faux:t", kind: "teach", thresholdTokens: 50_000, systemPromptTokens: 100,
+		summarize: async p => { prompt = p; return { summary: "Summary.", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }; } }, id);
+	assert.notEqual(prompt, "", "compaction ran");
+	assert.match(prompt, /Synthetic topic 1/);
+	assert.doesNotMatch(prompt, /Session complete/);
+	assert.doesNotMatch(prompt, /\[skipped\]/);
+	assert.ok(chatStore.getChat(id)!.conclusion, "the conclusion itself is untouched");
+});
