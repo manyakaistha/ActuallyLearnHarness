@@ -46,7 +46,7 @@ function assertOrdinary(stat, file) {
 	if (!stat.isDirectory() && !stat.isFile()) throw new Error(`Unsupported entry in data folder: ${file}`);
 }
 
-function validateTree(root, disk = fs) {
+function validateTree(root, disk = fs, { readOnly = false } = {}) {
 	const visit = file => {
 		const stat = disk.lstatSync(file);
 		assertOrdinary(stat, file);
@@ -55,7 +55,7 @@ function validateTree(root, disk = fs) {
 	const stat = disk.lstatSync(root);
 	assertOrdinary(stat, root);
 	if (!stat.isDirectory()) throw new Error(`Expected a directory: ${root}`);
-	disk.accessSync(root, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK);
+	disk.accessSync(root, fs.constants.R_OK | fs.constants.X_OK | (readOnly ? 0 : fs.constants.W_OK));
 	for (const name of MANAGED_ITEMS) {
 		const file = path.join(/* turbopackIgnore: true */ root, name);
 		if (disk.lstatSync(/* turbopackIgnore: true */ file, { throwIfNoEntry: false })) visit(file);

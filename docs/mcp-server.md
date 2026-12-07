@@ -4,7 +4,7 @@ The MCP server reads your courses, sessions, notes, sources, and knowledge graph
 
 ## Start the server
 
-Use a source checkout with its Node dependencies installed. Run the entry script with Node 22 or newer:
+Use a source checkout with its Node dependencies installed. The packaged desktop app does not include this script, so it cannot run the server. Run the entry script with Node 22 or newer:
 
 ```sh
 node /absolute/path/to/learnharness/scripts/lh-mcp.mjs
@@ -22,13 +22,17 @@ The server selects the first available setting in this order:
    - macOS: `~/Library/Application Support/LearnHarness/data-location.json`
    - Linux: `~/.config/LearnHarness/data-location.json`
    - Windows: `%APPDATA%/LearnHarness/data-location.json`
-4. `<repository>/data`
+4. The desktop app's default data folder, used only when it exists and no pointer is present:
+   - macOS: `~/Library/Application Support/LearnHarness/data`
+   - Linux: `~/.config/LearnHarness/data`
+   - Windows: `%APPDATA%/LearnHarness/data`
+5. `<repository>/data`
 
-This explicit override order is specific to the MCP server. `LH_DATA_CONFIG_FILE` and `LH_DEFAULT_DATA_DIR` do not override it. The resolved directory appears on stderr. A broken desktop pointer causes startup to fail instead of silently selecting another store. Version 2 pointers must match `.learnharness-store-id`. Legacy pointers without an identity still require an existing, ordinary directory.
+This explicit override order is specific to the MCP server. `LH_DATA_CONFIG_FILE` and `LH_DEFAULT_DATA_DIR` do not override it. The resolved directory appears on stderr. A broken desktop pointer causes startup to fail instead of silently selecting another store. Version 2 pointers must match `.learnharness-store-id`. Legacy pointers without an identity still require an existing, ordinary directory. A read-only data folder can be served: the server needs read access only.
 
 ## Configure your agent
 
-Open **Settings → Integrations** in the source-checkout app. Copy the snippet for your agent. The panel fills in the repository's absolute path and the server's Node executable. Merge the snippet with your existing configuration.
+Open **Settings → Integrations** in the source-checkout app. Copy the snippet for your agent. In the packaged desktop app, the panel shows a notice instead of snippets, because the app cannot run this script; use a source checkout (`npm ci`, then `npm run dev`) to get them. The panel fills in the repository's absolute path and the server's Node executable. Merge the snippet with your existing configuration.
 
 For Claude Desktop, add this entry to `claude_desktop_config.json`. Gemini CLI uses the same `mcpServers` shape in `~/.gemini/settings.json`:
 
@@ -84,7 +88,7 @@ The default page has at most 12,000 characters. The maximum is 24,000. To contin
 | `list_notes` | Session filters | Notes-kind sessions |
 | `get_note` | `id` | Notes Markdown |
 
-`course` is a course ID and includes inherited sources. `kind` is `teach`, `practice`, or `notes`. `date` is the UTC creation date as `YYYY-MM-DD`. Text matching is case-insensitive. List and search limits default to 20 and have a maximum of 100. For more matches, repeat with `offset: nextOffset` after consuming all character pages for the current batch.
+`course` is a course ID and includes inherited sources. `kind` is `teach`, `practice`, or `notes`. Session lists (`list_sessions`, `search_sessions`, `list_notes`, `get_course`, `get_session_digest`) report `skipped`: the IDs of chat files that could not be read as sessions. Those files are left out of the results, and the rest of the list still works. `date` is the UTC creation date as `YYYY-MM-DD`. Text matching is case-insensitive. List and search limits default to 20 and have a maximum of 100. For more matches, repeat with `offset: nextOffset` after consuming all character pages for the current batch.
 
 Results retain stored `questionText`, `correct`, `dontKnow`, `dismissed`, `text`, `note`, `thinking`, `readingThinking`, `confidence`, and answer fields. Confidence uses the stored 0–100 value. Failed tool results are omitted. Practice outcomes and verdicts come from the matching `conclude` call arguments, with the problem and committed solution joined through the app's reader. Missing fields remain absent.
 
@@ -125,7 +129,7 @@ Sources consulted on 2026-12-07:
 
 ## Read-only boundaries
 
-The server has no write tools. Reads do not create a missing data directory, stamp formats, remove retired graph ledgers, or initialize app services. Readers check the store identity and reject links in managed data. Source reads accept registered IDs rather than arbitrary paths, reject traversal, symlinks, credential names, and the app's sensitive paths, and refuse binary content or files above 5 MiB. `auth.json` and `*-credentials.json` are never opened as sessions or source contents.
+The server has no write tools. Reads do not create a missing data directory, stamp formats, remove retired graph ledgers, or initialize app services. Readers check the store identity and the data root on every call. The full walk over managed data, which rejects links and unsupported entries, runs at most every 30 seconds per server process. Source reads accept registered IDs rather than arbitrary paths, reject traversal, symlinks, credential names, and the app's sensitive paths, and refuse binary content or files above 5 MiB. `auth.json` and `*-credentials.json` are never opened as sessions or source contents.
 
 Imported PDFs and other binary sources remain visible in source listings, but `read_source` does not decode them. Use their extracted knowledge graph nodes or the original app for those files. The MCP client can read private learning content, so configure only clients you trust.
 
