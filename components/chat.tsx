@@ -1,5 +1,5 @@
-import type { Dossier } from "@/src/core";
 "use client";
+import type { Dossier } from "@/src/core";
 import type { SessionConclusion } from "@/src/core";
 
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
