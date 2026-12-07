@@ -77,15 +77,20 @@ const summary = (chat: ChatRecord) => ({ id: chat.id, title: chat.title, kind: c
 // request). Store identity and the data root are still checked on every call.
 const TREE_CHECK_WINDOW_MS = 30_000;
 let treeCheckedAt = Number.NEGATIVE_INFINITY;
+let treeCheckedDir: string | null = null;
 
-export function createMcpServer(storeId: string | null = null): McpServer {
+export function createMcpServer(storeId: string | null = null, expectedDataDir?: string): McpServer {
 	const server = new McpServer({ name: "learnharness", version: "1.0.0" });
 	const guard = () => {
+		if (expectedDataDir && path.resolve(/* turbopackIgnore: true */ PATHS.data) !== path.resolve(/* turbopackIgnore: true */ expectedDataDir)) {
+			throw new Error("Data directory changed");
+		}
 		if (storeId) verifyStore(PATHS.data, storeId);
 		if (fs.existsSync(PATHS.data)) {
 			if (fs.lstatSync(PATHS.data).isSymbolicLink() || fs.realpathSync(PATHS.data) !== PATHS.data) throw new Error("Unsafe data directory");
-			if (Date.now() - treeCheckedAt >= TREE_CHECK_WINDOW_MS) {
+			if (treeCheckedDir !== PATHS.data || Date.now() - treeCheckedAt >= TREE_CHECK_WINDOW_MS) {
 				validateTree(PATHS.data, fs, { readOnly: true });
+				treeCheckedDir = PATHS.data;
 				treeCheckedAt = Date.now();
 			}
 		}

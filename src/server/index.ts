@@ -75,7 +75,24 @@ export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
 export * from "./data-directory.ts";
 
-export { getMcpConfigSnippets } from "./mcp-config.ts";
+export {
+	buildIntegrationsPayload,
+	getMcpConfigSnippets,
+	integrationsGet,
+	integrationsPost,
+	integrationsPut,
+	type IntegrationsPayload,
+} from "./mcp-config.ts";
+export {
+	getMcpStatus,
+	initializeMcpRuntime,
+	reconcileMcpRuntime,
+	regenerateMcpToken,
+	revealMcpToken,
+	stopMcpRuntime,
+	updateMcpSettings,
+	type McpRuntimeStatus,
+} from "./mcp-runtime.ts";
 export { dataSyncStatus, dataSyncRequest, readDataSyncConflict } from "./data-sync-runtime.ts";
 
 export * from "./session-conclusion.ts";

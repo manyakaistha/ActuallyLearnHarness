@@ -39,10 +39,10 @@ See the [slash command reference](slash-commands.md).
 
 ## MCP server for external agents
 
-A read-only MCP server (`scripts/lh-mcp.mjs`) lets external agents read your courses, sessions, notes, sources, and knowledge graph while the desktop app is closed. It has no write tools and never opens credential files.
+A read-only MCP server lets external agents read your courses, sessions, notes, sources, and knowledge graph. It has no write tools and never opens credential files.
 
-- **Setup:** Requires a source checkout with Node 22+ and installed `npm` dependencies. Open **Settings → Integrations** to copy the snippet for **Claude Desktop**, **Claude Code**, **Gemini CLI**, or **Codex**.
-- **Transport:** Uses stdio by default, or loopback Streamable HTTP (`--http --port 3333`) with `LH_MCP_TOKEN`.
+- **Start with the app (opt-in HTTP):** Turn on **Start MCP server when LearnHarness opens** in **Settings → Integrations** (off by default) to run a loopback Streamable HTTP listener (`http://127.0.0.1:3333/mcp`, port `1024–65535`) inside LearnHarness. Works in `npm run dev`, `next start`, and the packaged desktop app. Generates a 64-hex bearer token in `mcp-credentials.json` inside the data folder (excluded from GitHub sync and unreadable by MCP tools) with **Copy token**, **Reveal token**, **Regenerate**, and HTTP snippets for **Claude Code**, **Codex**, and **Gemini CLI**.
+- **Standalone stdio / CLI (`scripts/lh-mcp.mjs`):** Requires a source checkout with Node 22+ and installed `npm` dependencies; works even while LearnHarness is closed. Open **Settings → Integrations** in a source checkout for stdio snippets (**Claude Desktop**, **Claude Code**, **Gemini CLI**, **Codex**), or pass `--http --port 3333` with `LH_MCP_TOKEN`.
 - **ChatGPT status — UNTESTED:** ChatGPT requires a remotely reachable HTTPS endpoint with OAuth 2.1, whereas this server uses a static bearer token on loopback HTTP. An OAuth gateway and tunnel recipe is documented, but the ChatGPT connection is not implemented or tested.
 
 See [connect an agent to LearnHarness](mcp-server.md).

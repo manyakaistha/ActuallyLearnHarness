@@ -137,7 +137,7 @@ export { availableModelProviders, providerModels, modelForProvider } from "./mod
 
 export { sessionProgress, type SessionProgress, type ProgressSection } from "./session-progress.ts";
 
-export { mcpConfigSnippets } from "./mcp-config.ts";
+export { mcpConfigSnippets, mcpHttpConfigSnippets, type McpSnippet } from "./mcp-config.ts";
 export type { DataSyncSettings, DataSyncStatus, DataSyncNotice } from "./contracts/data-sync.ts";
 
 export * from "./handouts.ts";

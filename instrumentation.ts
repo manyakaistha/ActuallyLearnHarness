@@ -4,10 +4,14 @@ export async function register() {
 	if (process.env.NEXT_RUNTIME === "nodejs") {
 		const { initializeModelCatalog } = await import("./src/server/remote-model-catalog.ts");
 		initializeModelCatalog();
+		const { initializeMcpRuntime } = await import("./src/server/mcp-runtime.ts");
+		await initializeMcpRuntime().catch(error => console.error("[mcp] initialization failed:", error));
 		const { initializeDataSync } = await import("./src/server/data-sync-runtime.ts");
 		// Keep HTTP startup independent of the network. Extraction and plugins
 		// start only after the bounded pull has released the data-write gate.
 		void initializeDataSync().finally(async () => {
+			const { reconcileMcpRuntime } = await import("./src/server/mcp-runtime.ts");
+			await reconcileMcpRuntime().catch(error => console.error("[mcp] post-sync reconciliation failed:", error));
 			const { initializeAutoExtraction } = await import("./src/server/auto-extraction.ts");
 			initializeAutoExtraction();
 			const { initializePlugins } = await import("./src/server/plugins.ts");
