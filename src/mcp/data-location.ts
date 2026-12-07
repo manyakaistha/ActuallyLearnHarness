@@ -39,11 +39,11 @@ export function resolveMcpDataDir(repo: string, explicit?: string): { dataDir: s
 	const appDefault = desktopDefaultDataDir();
 	const appStat = fs.lstatSync(appDefault, { throwIfNoEntry: false });
 	if (appStat) {
-		if (!appStat.isDirectory() || appStat.isSymbolicLink() || fs.realpathSync(appDefault) !== appDefault) {
-			throw new Error("Desktop data folder is unavailable or unsafe");
-		}
-		validateTree(appDefault, fs, { readOnly: true });
-		return { dataDir: appDefault, storeId: null };
+		// Refuse a linked data folder itself; a linked parent (e.g. a symlinked home) is canonicalized, so the store root is its own realpath as the guard requires.
+		if (!appStat.isDirectory() || appStat.isSymbolicLink()) throw new Error("Desktop data folder is unavailable or unsafe");
+		const dataDir = fs.realpathSync(appDefault);
+		validateTree(dataDir, fs, { readOnly: true });
+		return { dataDir, storeId: null };
 	}
 	return { dataDir: path.join(repo, "data"), storeId: null };
 }
