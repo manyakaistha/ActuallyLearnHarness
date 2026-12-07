@@ -70,3 +70,5 @@ export { antigravityResponse } from "./antigravity/http.ts";
 export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
 export * from "./data-directory.ts";
+
+export { dataSyncStatus, dataSyncRequest, readDataSyncConflict } from "./data-sync-runtime.ts";

@@ -131,3 +131,5 @@ export * from "./plugin-agents.ts";
 export { availableModelProviders, providerModels, modelForProvider } from "./model-selection.ts";
 
 export { sessionProgress, type SessionProgress, type ProgressSection } from "./session-progress.ts";
+
+export type { DataSyncSettings, DataSyncStatus, DataSyncNotice } from "./contracts/data-sync.ts";

@@ -30,6 +30,7 @@ const { createChatGPT, fileStore } = require("./chatgpt.cjs");
 const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt-ipc.cjs");
 const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
+const { flushDataSync } = require("./data-sync.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
 const { randomBytes } = require("node:crypto");
@@ -167,6 +168,9 @@ if (process.argv.includes("--browser-service")) {
 }
 
 let serverProcess = null;
+let syncServerUrl = null;
+let syncQuitPending = false;
+let syncQuitFinished = false;
 let chatgpt = null;
 let chatgptChild = null;
 let subscriptions = null;
@@ -695,7 +699,15 @@ async function main() {
 	});
 
 	// The child must not outlive us — cover every quit path.
-	app.on("before-quit", killServer);
+	app.on("before-quit", (event) => {
+		if (syncQuitFinished || !syncServerUrl) { killServer(); return; }
+		event.preventDefault();
+		if (syncQuitPending) return;
+		syncQuitPending = true;
+		void flushDataSync(syncServerUrl, desktopAPISecret)
+			.catch(error => log(`quit sync: ${error.message}`))
+			.finally(() => { syncQuitFinished = true; killServer(); app.quit(); });
+	});
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 
@@ -777,6 +789,10 @@ async function main() {
 			app.removeListener("before-quit", cancelStartup);
 		}
 	}
+
+	// Only flush a server that completed startup. Early quit still cancels
+	// readiness immediately without starting a new network request.
+	syncServerUrl = url;
 
 	// Renderer controls contain no token/URL/code operation. The separate server
 	// child is the only recipient of credential leases over inherited IPC.
