@@ -76,3 +76,4 @@ export { customProviderGet, customProviderMutation } from "./custom-provider-htt
 export * from "./data-directory.ts";
 
 export { getMcpConfigSnippets } from "./mcp-config.ts";
+export { dataSyncStatus, dataSyncRequest, readDataSyncConflict } from "./data-sync-runtime.ts";

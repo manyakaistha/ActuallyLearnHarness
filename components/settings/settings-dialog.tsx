@@ -47,6 +47,7 @@ import {
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
 import { SettingsSection } from "./controls.tsx";
+import { SyncSettings } from "./sync-settings.tsx";
 import { DataDirectorySettings, DataDirectoryStartupGuard } from "./data-directory-settings.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
 import { IntegrationsSection } from "./integrations-section.tsx";
@@ -74,6 +75,7 @@ const SECTIONS = [
 	{ id: "graph", label: "Graph", icon: WaypointsIcon },
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
 	{ id: "integrations", label: "Integrations", icon: PlugIcon },
+	{ id: "sync", label: "Sync", icon: SettingsIcon },
 	{ id: "general", label: "General", icon: SettingsIcon },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"] | "plugins" | "core-plugins" | `plugin:${string}`;
@@ -504,6 +506,7 @@ export function SettingsDialogBody({
 					) : (
 						<div>
 							{active === "integrations" && <IntegrationsSection />}
+							{active === "sync" && <SyncSettings />}
 							{active === "general" && (
 								<SettingsSection
 									title="General"

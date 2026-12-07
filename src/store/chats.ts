@@ -83,7 +83,7 @@ function listChats(): ChatSummary[] {
 	try {
 		return fs
 			.readdirSync(/* turbopackIgnore: true */ PATHS.chats)
-			.filter((f) => f.endsWith(".json"))
+			.filter((f) => /^[A-Za-z0-9_-]+\.json$/.test(f))
 			.map((f) => getChat(f.slice(0, -5)))
 			.filter((r): r is ChatRecord => r !== null)
 			.map(({ messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, ...summary }) => {

@@ -104,7 +104,7 @@ function expandHomePath(rawPath: string, home: string): string {
 	return trimmed;
 }
 
-function assertNotBusy(): void {
+export function assertDataDirectoryIdle(): void {
 	if (hasExtractionsInFlight()) {
 		throw new DataDirectoryBusyError(
 			"A knowledge-graph extraction is running. Wait for it to finish before changing the data directory.",
@@ -124,7 +124,7 @@ function assertNotBusy(): void {
 	}
 }
 
-function broadcastDataDirSwitch(): void {
+export function broadcastDataDirSwitch(): void {
 	try {
 		refreshWorkerRequestAdmission();
 	} catch (err) {
@@ -177,7 +177,7 @@ export async function mutateDataDirectory(raw: unknown, home: string = os.homedi
 	let changed = false;
 	let rebaseCopy: { previousDir: string; targetDir: string } | null = null;
 	try {
-		assertNotBusy();
+		assertDataDirectoryIdle();
 		const state = getDataLocationState();
 		const { currentDir: previousDir, defaultDir } = state;
 		if (request.action === "retry-configured") {

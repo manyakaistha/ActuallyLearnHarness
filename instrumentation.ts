@@ -4,10 +4,15 @@ export async function register() {
 	if (process.env.NEXT_RUNTIME === "nodejs") {
 		const { initializeModelCatalog } = await import("./src/server/remote-model-catalog.ts");
 		initializeModelCatalog();
-		const { initializeAutoExtraction } = await import("./src/server/auto-extraction.ts");
-		initializeAutoExtraction();
-		const { initializePlugins } = await import("./src/server/plugins.ts");
-		try { await initializePlugins(); }
-		catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }
+		const { initializeDataSync } = await import("./src/server/data-sync-runtime.ts");
+		// Keep HTTP startup independent of the network. Extraction and plugins
+		// start only after the bounded pull has released the data-write gate.
+		void initializeDataSync().finally(async () => {
+			const { initializeAutoExtraction } = await import("./src/server/auto-extraction.ts");
+			initializeAutoExtraction();
+			const { initializePlugins } = await import("./src/server/plugins.ts");
+			try { await initializePlugins(); }
+			catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }
+		}).catch(error => console.error("[data-sync] initialization failed:", error));
 	}
 }
