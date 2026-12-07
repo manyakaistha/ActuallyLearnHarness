@@ -18,13 +18,16 @@ export const dynamic = "force-dynamic";
 export default async function NewSessionPage({
 	searchParams,
 }: {
-	searchParams: Promise<{ mode?: string }>;
+	searchParams: Promise<{ mode?: string; sourceId?: string; sourcePath?: string; sourceLabel?: string }>;
 }) {
-	const { mode } = await searchParams;
+	const { mode, sourceId, sourcePath, sourceLabel } = await searchParams;
 	return (
 		<NewSession
 			initialConfigured={slotsConfigured(readSettingsRecord()?.models)}
-			mode={mode === "notes" ? "notes" : mode === "practice" ? "practice" : "teach"}
+			mode={mode === "notes" ? "notes" : mode === "practice" ? "practice" : mode === "paper" ? "paper" : "teach"}
+			initialPaperSourceId={typeof sourceId === "string" && sourceId.trim() ? sourceId.trim() : undefined}
+			initialPaperSourcePath={typeof sourcePath === "string" && sourcePath.trim() ? sourcePath.trim() : undefined}
+			initialPaperSourceLabel={typeof sourceLabel === "string" && sourceLabel.trim() ? sourceLabel.trim() : undefined}
 		/>
 	);
 }

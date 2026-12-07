@@ -2,7 +2,7 @@
 
 import { isInteractionElementVisible, type InteractionLayersController } from "./interaction-layers";
 
-const FOREGROUND_ROOTS = '[data-lh-menu], [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"], [data-testid="cheat-sheet"], [data-testid="chain-table-overlay"], [data-testid="mermaid-overlay"], [data-testid="plan-popup"]';
+const FOREGROUND_ROOTS = '[data-lh-menu], [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"], [data-testid="cheat-sheet"], [data-testid="chain-table-overlay"], [data-testid="mermaid-overlay"], [data-testid="plan-popup"], [data-testid="paper-panel"]';
 
 /** Legacy standalone fixtures have no provider. Never create a second store. */
 export function hasLegacyInteractionForeground(doc: Document, scope?: HTMLElement | null): boolean {

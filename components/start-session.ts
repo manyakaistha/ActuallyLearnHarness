@@ -5,6 +5,7 @@ interface SessionCreation {
 	kind?: "practice" | "notes";
 	practiceTarget?: number;
 	courseId?: string | null;
+	paper?: { id: string; title: string };
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
 }
 

@@ -18,11 +18,16 @@ import katex from "katex";
  *  renderToString is pure; one render per command per process. */
 const cache = new Map<string, string>();
 
+/** Render arbitrary LaTeX to KaTeX HTML (SSR-safe; reuses the app's KaTeX engine). */
+export function renderKatexHtml(latex: string, displayMode = false): string {
+	return katex.renderToString(latex, { displayMode, throwOnError: false, output: "html" });
+}
+
 /** The raw katex HTML for a LaTeX command (pure, sync — SSR-safe). */
 export function latexGlyphHtml(cmd: string): string {
 	let html = cache.get(cmd);
 	if (html === undefined) {
-		html = katex.renderToString(cmd, { throwOnError: false, output: "html" });
+		html = renderKatexHtml(cmd, false);
 		cache.set(cmd, html);
 	}
 	return html;

@@ -51,6 +51,7 @@ export interface PluginQuestionAvailability { questionId: string; status: "avail
 export interface SessionRecordSnapshot {
 	paperDossier?: import("../src/core").Dossier | null;
 	conclusion?: import("../src/core").SessionConclusion;
+	paper?: import("../src/core").ChatRecord["paper"];
 	pluginProblemAvailability?: PluginProblemAvailability;
 	messages: LhMessage[];
 	turnError?: string;

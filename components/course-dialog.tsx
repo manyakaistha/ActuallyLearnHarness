@@ -1,10 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { FolderOpenIcon, Loader2Icon, RefreshCwIcon, Trash2Icon, XIcon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { useCourses } from "@/components/courses";
-import type { CourseFileState, CourseFileStatus, CourseView } from "@/src/core";
+import { isPdfFilename, studyPaperHref, type CourseFileState, type CourseFileStatus, type CourseView } from "@/src/core";
 
 export type CourseDeleteMode = "ungroup" | "delete-sources";
 
@@ -312,12 +313,14 @@ function FileStatusRow({
 	folderPath,
 	onIncludeFile,
 	onRemoveFile,
+	onStudyPaper,
 	includeBusy = false,
 }: {
 	file: CourseFileStatus;
 	folderPath?: string;
 	onIncludeFile?: (path: string) => void;
 	onRemoveFile?: (file: CourseFileStatus) => void;
+	onStudyPaper?: () => void;
 	includeBusy?: boolean;
 }) {
 	const label = displayCourseFilePath(file.path, folderPath);
@@ -328,6 +331,16 @@ function FileStatusRow({
 					{label}
 				</span>
 				<span className="flex shrink-0 items-center gap-2">
+					{file.state === "extracted" && isPdfFilename(file.path) && (
+						<Link
+							href={studyPaperHref({ sourcePath: file.path, label })}
+							data-testid="course-file-study-paper"
+							onClick={onStudyPaper}
+							className="rounded-sm border border-border px-1.5 py-0.5 font-ui text-[11px] text-foreground transition-colors hover:bg-accent"
+						>
+							Study this paper
+						</Link>
+					)}
 					{file.state === "excluded" && onIncludeFile && (
 						<button
 							type="button"
@@ -652,6 +665,7 @@ export function CoursePanelBody({
 												folderPath={folder.path}
 												onIncludeFile={onIncludeFile}
 												onRemoveFile={onRemoveFile}
+												onStudyPaper={onClose}
 												includeBusy={includeBusy}
 											/>
 										))}
@@ -667,6 +681,7 @@ export function CoursePanelBody({
 									key={`${file.folderId}:${file.path}`}
 									file={file}
 									onIncludeFile={onIncludeFile}
+									onStudyPaper={onClose}
 									includeBusy={includeBusy}
 								/>
 							))}
