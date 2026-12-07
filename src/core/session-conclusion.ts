@@ -36,6 +36,11 @@ export function concludeSession(chatStore: ChatStore, chatId: string, by: Sessio
 			for (const node of record.tree.nodes) if (!statuses.visited.has(node.id) && statuses.current !== node.id) skipped.add(node.id);
 		}
 	}
+	// Dossier ids are accepted before a plan exists. When a map does exist,
+	// also mark its corresponding nodes skipped so the map stays honest.
+	if (record.paper) for (const node of record.tree?.nodes ?? []) {
+		if ([...skipped].some(id => /^[CMEL][1-9]\d*$/.test(id) && node.id.startsWith(`${id.toLowerCase()}-`))) skipped.add(node.id);
+	}
 	const conclusion: SessionConclusion = { at: new Date().toISOString(), by, ...(input.summary ? { summary: input.summary } : {}), ...(skipped.size ? { skippedNodeIds: [...skipped] } : {}) };
 	chatStore.saveConclusion(chatId, conclusion);
 	emit("record-changed", { chatId });

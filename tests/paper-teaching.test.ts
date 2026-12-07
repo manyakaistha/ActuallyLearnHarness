@@ -157,6 +157,8 @@ test("paper conclusion rejects uncovered items, then accepts covered items or le
 	chatStore.saveMessages(chat.id, answered("m", "m1-mechanism"));
 	const done = await tool.execute("skip", { summary: "Stopped by agreement", skippedNodeIds: ["C1", "e1-mechanism", "L1"] });
 	assert.equal((done.details as { ok: boolean }).ok, true);
+	assert.ok(chatStore.getChat(chat.id)!.conclusion?.skippedNodeIds?.includes("c1-mechanism"));
+	assert.ok(chatStore.getChat(chat.id)!.conclusion?.skippedNodeIds?.includes("l1-mechanism"));
 	assert.equal(sessionProgress("teach", tree, projectView(chatStore.getChat(chat.id)!.messages), false, undefined, chatStore.getChat(chat.id)!.conclusion, fixtureDossier()).percent, 100);
 	const complete = await newChat();
 	chatStore.saveTree(complete.id, tree);
