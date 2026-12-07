@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DigestBudgetError, sessionDigest } from "../src/core/session-digest.ts";
+import { DEFAULT_DIGEST_TOKENS, digestBudgetForContext, sessionDigest } from "../src/core/session-digest.ts";
 import { fixtureCourses, handoutFixtures, prose, call, result } from "./fixtures/handouts.ts";
 
 test("digest joins answers, authored options, commitments, practice, probe, asks, sides and notes", () => {
@@ -40,11 +40,14 @@ test("deterministic truncation keeps all mistakes and strips image bytes", () =>
 	records[0]!.imageSnapshots = { image: { data: "PRIVATE_IMAGE_BYTES", mimeType: "image/png", width: 1, height: 1 } };
 	const first = sessionDigest(records, { maxTokens: 10000 });
 	assert.deepEqual(first, sessionDigest(records, { maxTokens: 10000 }));
-	assert.ok(first.truncated); assert.ok(new TextEncoder().encode(first.text).length <= 10000);
+	assert.ok(first.truncated); assert.ok(first.tokenUpperBound <= 10000);
 	assert.doesNotMatch(first.text, /c2VjcmV0|PRIVATE_IMAGE_BYTES/);
 	const evidence = JSON.parse(first.text).sessions[0].evidence;
 	assert.equal(evidence.filter((e: { outcome: string }) => ["wrong", "didn't know"].includes(e.outcome)).length, 2);
-	assert.throws(() => sessionDigest(records, { maxTokens: 100 }), DigestBudgetError);
+	// Never refuses: even a budget the mistakes cannot meet returns every wrong answer and says so.
+	const tiny = sessionDigest(records, { maxTokens: 100 });
+	assert.equal(tiny.overBudget, true); assert.ok(tiny.trimmed.length > 0);
+	assert.equal(JSON.parse(tiny.text).sessions[0].evidence.filter((e: { outcome: string }) => ["wrong", "didn't know"].includes(e.outcome)).length, 2);
 });
 
 test("failed and refused tools stay out; dismissed and free-text checks are honest", () => {
@@ -57,4 +60,53 @@ test("failed and refused tools stay out; dismissed and free-text checks are hone
 	assert.equal(evidence.at(-2).outcome, "dismissed"); assert.equal(evidence.at(-1).outcome, "ungraded");
 	assert.equal(evidence.at(-1).correctAnswer, "Change per unit input");
 	assert.doesNotMatch(JSON.stringify(evidence), /Hidden failure|movedOn/);
+});
+
+/** Synthetic session shaped like a long real teach session: many 4-option quizzes with explanations
+ *  and thinking, a few of them wrong. No learner content. */
+function largeSession(quizzes: number, wrongEvery = 7) {
+	const record = handoutFixtures()[0]!;
+	record.id = "chat_large"; record.messages = [];
+	for (let i = 0; i < quizzes; i++) {
+		const wrong = i % wrongEvery === 3;
+		const options = ["alpha", "beta", "gamma", "delta"].map(label => ({ label: `${label} option for question ${i} with some descriptive wording`, value: label }));
+		const explanation = `Why the answer to question ${i} holds: ${"a careful worked explanation sentence. ".repeat(12)}`;
+		record.messages.push(call(`q${i}`, "quiz", { nodeId: "power", question: `Question ${i}: which statement about item ${i} is true?`, options, correctAnswer: "gamma", explanation }),
+			result(`q${i}`, "quiz", { questionText: `Question ${i}: which statement about item ${i} is true?`, options: options.map((o, k) => ({ index: k + 1, label: o.label })), answers: [{ index: wrong ? 1 : 3, label: wrong ? options[0]!.label : options[2]!.label }],
+				correctIndices: [3], correct: !wrong, dontKnow: false, confidence: wrong ? 85 : 60, thinking: `My reasoning for ${i}: ${"I considered every option in turn. ".repeat(6)}`, explanation }));
+		record.messages.push(prose(`t${i}`, `Teacher commentary ${i}. ${"Context sentence. ".repeat(40)}`));
+	}
+	return record;
+}
+
+test("a single realistic large session degrades gracefully instead of being refused (review-1 #12)", () => {
+	const record = largeSession(60);
+	const full = sessionDigest([record], { maxTokens: 10_000_000 });
+	assert.ok(new TextEncoder().encode(full.text).length > 24000, "the old 24000-byte budget would have rejected this session");
+	const wrongIds = JSON.parse(full.text).sessions[0].evidence.filter((e: { outcome: string }) => e.outcome === "wrong").map((e: { messageId: string }) => e.messageId);
+	assert.ok(wrongIds.length >= 8);
+	// Default budget keeps a session this size whole.
+	const byDefault = sessionDigest([record]);
+	assert.ok(byDefault.tokenUpperBound <= DEFAULT_DIGEST_TOKENS); assert.equal(byDefault.overBudget, false);
+	// A budget well below the full size trims, in order, but keeps every mistake and never throws.
+	for (const maxTokens of [20_000, 8_000, 3_000]) {
+		const digest = sessionDigest([record], { maxTokens });
+		const parsed = JSON.parse(digest.text);
+		assert.ok(digest.tokenUpperBound <= maxTokens || digest.overBudget, `${maxTokens}: ${digest.tokenUpperBound}`);
+		const kept = parsed.sessions[0].evidence.filter((e: { outcome: string }) => e.outcome === "wrong");
+		assert.deepEqual(kept.map((e: { messageId: string }) => e.messageId), wrongIds, "every wrong answer survives");
+		for (const e of kept) { assert.ok(e.question); assert.ok(e.chosen.length); assert.ok(e.correctOptions.length); }
+		assert.ok(digest.trimmed.length > 0); assert.deepEqual(parsed.trimmed, digest.trimmed);
+	}
+	// Correct items go last-first: the earliest correct answers outlive the latest ones.
+	const mid = JSON.parse(sessionDigest([record], { maxTokens: 6_000 }).text).sessions[0].evidence.filter((e: { outcome: string }) => e.outcome === "correct").map((e: { messageId: string }) => e.messageId);
+	const all = JSON.parse(full.text).sessions[0].evidence.filter((e: { outcome: string }) => e.outcome === "correct").map((e: { messageId: string }) => e.messageId);
+	assert.ok(mid.length < all.length); assert.deepEqual(mid, all.slice(0, mid.length));
+});
+
+test("the digest budget follows the model context window", () => {
+	assert.equal(digestBudgetForContext(undefined), DEFAULT_DIGEST_TOKENS);
+	assert.equal(digestBudgetForContext(128_000), 57_600);
+	assert.equal(digestBudgetForContext(1_000), 8_000);
+	assert.equal(digestBudgetForContext(10_000_000), 150_000);
 });
