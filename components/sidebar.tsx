@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, FileTextIcon, FolderPlusIcon, NotebookTextIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { CourseSwitcher } from "@/components/course-switcher";
@@ -899,37 +899,75 @@ export function SessionsSidebar() {
 				<CourseSwitcher onOpenPanel={(id) => setCoursePanelId(id)} />
 
 				{/* Core doors always lead explicit plugin sidebar placements. */}
-				<PluginSidebarActions>
+				<PluginSidebarActions columns={2}>
 					<button
 						type="button"
 						data-testid="new-session"
-						title="Teaching"
+						title="New teaching session"
 						onClick={() => void newSession()}
-						className="flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						className="flex min-w-0 w-full items-center gap-1.5 rounded-md border border-border/50 bg-background/40 px-2.5 py-1.5 text-[11px] uppercase tracking-wider text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground"
 					>
-						<PlusIcon className="size-3 shrink-0" />
+						<PlusIcon className="size-3.5 shrink-0" />
 						<span className="min-w-0 truncate">Teaching</span>
 						<span className="sr-only">create a new teaching session</span>
 					</button>
 					<button
 						type="button"
 						data-testid="new-session-practice"
-						title="Practice"
+						title="New practice session"
 						onClick={() => router.push("/chat/new?mode=practice")}
-						className="flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						className="flex min-w-0 w-full items-center gap-1.5 rounded-md border border-border/50 bg-background/40 px-2.5 py-1.5 text-[11px] uppercase tracking-wider text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground"
 					>
-						<DumbbellIcon className="size-3 shrink-0" />
+						<DumbbellIcon className="size-3.5 shrink-0" />
 						<span className="min-w-0 truncate">Practice</span>
 						<span className="sr-only">create a new practice session</span>
 					</button>
+					<button
+						type="button"
+						data-testid="new-session-paper"
+						title="Study a research paper"
+						onClick={() => router.push("/chat/new?mode=paper")}
+						className="flex min-w-0 w-full items-center gap-1.5 rounded-md border border-border/50 bg-background/40 px-2.5 py-1.5 text-[11px] uppercase tracking-wider text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground"
+					>
+						<FileTextIcon className="size-3.5 shrink-0" />
+						<span className="min-w-0 truncate">Paper</span>
+						<span className="sr-only">study a research paper</span>
+					</button>
+					<button
+						type="button"
+						data-testid="handout-library-entry"
+						title="Notes & handouts"
+						onClick={() => window.dispatchEvent(new CustomEvent("lh:handout-library"))}
+						className="flex min-w-0 w-full items-center gap-1.5 rounded-md border border-border/50 bg-background/40 px-2.5 py-1.5 text-[11px] uppercase tracking-wider text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground"
+					>
+						<NotebookTextIcon className="size-3.5 shrink-0" />
+						<span className="min-w-0 truncate">Handouts</span>
+						<span className="sr-only">Notes &amp; handouts</span>
+					</button>
 				</PluginSidebarActions>
 
-				<button type="button" data-testid="handout-library-entry" className="mx-3 mb-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => window.dispatchEvent(new CustomEvent("lh:handout-library"))}>Notes &amp; handouts</button>
+				<div className="mx-3 mb-2.5 border-t border-border/50" />
 
-				<div className="mx-3 mb-2 flex items-center gap-2">
-					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Sessions</span>
+				<div className="mx-3 mb-1.5 flex items-center justify-between gap-2">
+					<span className="text-[11px] uppercase tracking-widest text-muted-foreground/70">Sessions</span>
+					{organization && (
+						<Hint label="Add folder" side="bottom">
+							<button
+								type="button"
+								aria-label="Add folder"
+								data-testid="sidebar-add-folder"
+								onClick={() => setCreatingFolder({ parentId: null })}
+								className="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<FolderPlusIcon className="size-3.5" />
+							</button>
+						</Hint>
+					)}
+				</div>
+
+				<div className="mx-3 mb-2">
 					<Hint label="Search sessions" action="sessions-search" side="bottom">
-					<span className="relative flex-1">
+					<span className="relative block w-full">
 						<Input
 							ref={searchRef}
 							data-testid="session-search"
@@ -980,26 +1018,13 @@ export function SessionsSidebar() {
 									e.currentTarget.blur();
 								}
 							}}
-							placeholder="Search…"
+							placeholder="Search sessions…"
 							aria-label="Search sessions"
-							className="h-6 rounded-sm border-border bg-background pl-6 text-xs placeholder:text-muted-foreground/60"
+							className="h-7 rounded-md border-border/70 bg-background pl-7 text-xs placeholder:text-muted-foreground/60"
 						/>
-						<SearchIcon className="pointer-events-none absolute left-1.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground/70" />
+						<SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
 					</span>
 					</Hint>
-					{organization && (
-						<Hint label="Add folder" side="bottom">
-							<button
-								type="button"
-								aria-label="Add folder"
-								data-testid="sidebar-add-folder"
-								onClick={() => setCreatingFolder({ parentId: null })}
-								className="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-							>
-								<FolderPlusIcon className="size-3.5" />
-							</button>
-						</Hint>
-					)}
 				</div>
 
 				{/* The three-way filter, HEADING THE LIST (owner round 8b,
