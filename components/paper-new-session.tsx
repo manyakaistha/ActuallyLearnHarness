@@ -334,7 +334,7 @@ export function PaperDraftCard({
 				)}
 			</div>
 
-			{selectedPaper && (
+			{selectedPaper && (selectedPaper.status === "building" || selectedPaper.status === "partial" || selectedPaper.status === "failed" || selectedPaper.notices.length > 0) && (
 				<div data-testid="paper-draft-status" className="mt-2.5 flex flex-col gap-1 rounded-lg border border-border/60 bg-background/50 px-2.5 py-2 text-xs">
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<span className="font-medium text-foreground">{selectedPaper.title}</span>

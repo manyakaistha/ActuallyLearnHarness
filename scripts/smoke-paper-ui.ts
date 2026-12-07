@@ -24,7 +24,20 @@ const root = path.resolve(import.meta.dirname, "..");
 const evidenceDir = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), "lh-paper-ui-e2e"));
 fs.mkdirSync(evidenceDir, { recursive: true });
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-paper-e2e-"));
+const tmpBase = fs.existsSync("/Volumes/1700 APFS/PERSONAL_PROGRAMMING_PROJECTS")
+	? "/Volumes/1700 APFS/PERSONAL_PROGRAMMING_PROJECTS"
+	: os.tmpdir();
+const home = fs.mkdtempSync(path.join(tmpBase, ".lh-paper-e2e-"));
+const nextDir = path.join(root, ".next");
+const nextCacheDir = path.join(nextDir, "dev", "cache");
+const nextCacheTarget = path.join(home, "next-cache");
+let createdNextDir = false;
+if (!fs.existsSync(nextDir)) {
+	fs.mkdirSync(path.join(nextDir, "dev"), { recursive: true });
+	fs.mkdirSync(nextCacheTarget, { recursive: true });
+	fs.symlinkSync(nextCacheTarget, nextCacheDir);
+	createdNextDir = true;
+}
 const dataDir = path.join(home, "data");
 const authDir = path.join(home, "auth");
 const authFile = path.join(authDir, "auth.json");
@@ -261,6 +274,7 @@ server.stderr.on("data", capture);
 let browser: Awaited<ReturnType<typeof puppeteer.launch>> | undefined;
 const pageErrors: string[] = [];
 const consoleErrors: string[] = [];
+const failedResponses: Array<{ url: string; status: number }> = [];
 
 try {
 	await new Promise<void>((resolve, reject) => {
@@ -294,6 +308,9 @@ try {
 	page.on("pageerror", (err) => pageErrors.push(err.message));
 	page.on("console", (msg) => {
 		if (msg.type() === "error") consoleErrors.push(msg.text());
+	});
+	page.on("response", (res) => {
+		if (res.status() >= 400) failedResponses.push({ url: res.url(), status: res.status() });
 	});
 
 	const model = {
@@ -357,10 +374,11 @@ try {
 	await page.waitForFunction(() => Object.keys(document.querySelector('select[aria-label="Session mode"]') ?? {}).some((k) => k.startsWith("__reactProps")));
 
 	await page.select('select[aria-label="Session mode"]', "paper");
+	await page.waitForSelector('[data-testid="paper-draft-card"]');
 	await page.waitForSelector(`[data-testid="paper-existing-item-${PAPER_ID}"]`);
 	await page.click(`[data-testid="paper-existing-item-${PAPER_ID}"]`);
 	await page.click('[data-testid="paper-goal-understand"]');
-	await page.waitForSelector('[data-testid="paper-draft-status"]');
+	await page.waitForSelector(`[data-testid="paper-existing-item-${PAPER_ID}"][aria-checked="true"]`);
 
 	const newSessionShot = path.join(evidenceDir, "new-session-paper.png");
 	await page.screenshot({ path: newSessionShot });
@@ -424,8 +442,11 @@ try {
 		`Expected Figure 1 walkthrough message in /api/chat posts, got: ${JSON.stringify(chatPosts)}`,
 	);
 
+	const nonFaviconFailures = failedResponses.filter((r) => new URL(r.url).pathname !== "/favicon.ico");
 	assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
-	assert.deepEqual(consoleErrors, [], `Unexpected console errors: ${consoleErrors.join("; ")}`);
+	assert.deepEqual(nonFaviconFailures, [], `Unexpected HTTP >=400 responses: ${JSON.stringify(nonFaviconFailures)}`);
+	const nonFaviconConsoleErrors = failedResponses.length === consoleErrors.length && nonFaviconFailures.length === 0 ? [] : consoleErrors;
+	assert.deepEqual(nonFaviconConsoleErrors, [], `Unexpected console errors: ${nonFaviconConsoleErrors.join("; ")}`);
 
 	console.log(
 		JSON.stringify(
@@ -435,7 +456,8 @@ try {
 				createdPaperPayload: createdBodies[0]?.paper,
 				walkthroughSent: true,
 				pageErrors,
-				consoleErrors,
+				consoleErrors: nonFaviconConsoleErrors,
+				ignoredFavicon404Count: failedResponses.length - nonFaviconFailures.length,
 				screenshots: [newSessionShot, figuresShot, equationsShot],
 			},
 			null,
@@ -446,11 +468,13 @@ try {
 	console.error("E2E FAILED:", error);
 	console.error("PAGE ERRORS:", pageErrors);
 	console.error("CONSOLE ERRORS:", consoleErrors);
+	console.error("FAILED RESPONSES:", failedResponses);
 	console.error("SERVER LOGS:\n", logs);
 	throw error;
 } finally {
 	await browser?.close().catch(() => {});
 	server.kill("SIGTERM");
 	await Promise.race([once(server, "exit"), new Promise((r) => setTimeout(r, 5000))]);
-	fs.rmSync(home, { recursive: true, force: true });
+	if (createdNextDir && fs.existsSync(nextDir)) fs.rmSync(nextDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+	fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

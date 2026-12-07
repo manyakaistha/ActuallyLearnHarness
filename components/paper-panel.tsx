@@ -438,7 +438,11 @@ export function PaperPanel({
 																			{sym.meaning}
 																		</td>
 																		<td className="py-1 align-top font-ui text-muted-foreground">
-																			{sym.shape ?? "—"}
+																			{sym.shape ? (
+																				<span dangerouslySetInnerHTML={{ __html: renderSymbolHtml(sym.shape) }} />
+																			) : (
+																				"—"
+																			)}
 																		</td>
 																	</tr>
 																))}
