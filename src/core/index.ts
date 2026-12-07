@@ -113,7 +113,9 @@ export * from "./auth-keys.ts";
 // keyboard.ts: the shortcut registry + binding normalization (pure, browser-safe).
 export * from "./keyboard.ts";
 export * from "./plugin-shortcuts.ts";
-export * from "./coverage.ts";
+// coverage.ts uses node:crypto (sha256 fingerprinting) for server/agent
+// extraction ledgers, so it is deliberately NOT re-exported from the
+// browser-safe core barrel — server/agent callers import it directly.
 // session-markdown.ts (2026-09-27 engine; first consumer 2026-10-06): the
 // ONE session→markdown formatter — the extractor's view and the user-facing
 // export share it. Pure, browser-safe.
