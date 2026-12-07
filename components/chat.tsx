@@ -114,7 +114,7 @@ import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsag
 import type { LhViewMessage } from "@/src/core";
 import { SessionStarter } from "@/components/start-session";
 import { SessionProgress } from "@/components/session-progress";
-import { sessionProgress } from "@/src/core";
+import { paperCoverage, sessionProgress } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
@@ -2387,6 +2387,7 @@ export function Chat({
 				{paperOpen && paper && (
 					<PaperPanel
 						paper={paper}
+						coverage={paperDossier ? { coveredIds: paperCoverage(planTree, messages, paperDossier).touched } : null}
 						onClose={() => setPaperOpen(false)}
 						onWalkThroughFigure={(msg) => {
 							setPaperOpen(false);

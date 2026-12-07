@@ -96,7 +96,7 @@ Imported PDF sources in the chain table (`components/chain-table.tsx`) expose a 
   - **Outline:** extracted headings with page links (`p. N`).
   - **Figures:** thumbnails loaded from `/api/papers/:id/pages/:n`; clicking a figure sends `"Walk me through Figure N"` through the normal message send path.
   - **Equations:** display math and symbol tables rendered via KaTeX (`components/latex-glyph.tsx`).
-  - **Claims:** claims (`C*`) mapped to evidence IDs (`E*`/`A*`), with coverage ticks behind `coveredPaperItemIds` (`src/core/paper-ui.ts`), ready for R2's `paperCoverage`.
+  - **Claims:** claims (`C*`) mapped to evidence IDs (`E*`/`A*`), with coverage ticks for items the transcript has touched (`paperCoverage(...).touched` via `coveredPaperItemIds`).
 - **Page viewer & progress:** The panel includes a prev/next page PNG viewer (`/api/papers/:id/pages/:n`) and a live build-progress line updated from `/api/activity` and `papers-changed` events.
 - **Sidebar badge:** `SessionRow` in `components/sidebar.tsx` shows a compact **Paper** badge when `chat.paper` is exposed on the chat list payload.
 
