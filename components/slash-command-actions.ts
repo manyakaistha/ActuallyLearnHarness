@@ -52,7 +52,7 @@ export function runSlashCommand(text: string, actions: SlashActions): boolean {
 		case "export": actions.exportMarkdown(); break;
 		case "side": actions.side(args); break;
 		case "model": actions.model(); break;
-		case "think": if (args) actions.think(args); else actions.notice("Use /think <level>: off, minimal, low, medium, high, or xhigh. The model may clamp unsupported levels."); break;
+		case "think": if (args) actions.think(args); else actions.notice("Use /think <level>: off, minimal, low, medium, high, xhigh, or max. The model may clamp unsupported levels."); break;
 		case "rename": if (args) actions.rename(args); else actions.notice("Use /rename <title>."); break;
 		case "new": actions.newSession(); break;
 		case "stop": actions.stop(); break;

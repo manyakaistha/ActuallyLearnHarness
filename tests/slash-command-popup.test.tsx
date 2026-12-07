@@ -164,5 +164,47 @@ test("a refused text send restores the original command or escaped draft", async
 	assert.match(f.editor.textContent!, /\/skip fractions/);
 	await f.type("//plan"); await f.key("Enter");
 	assert.match(f.editor.textContent!, /\/\/plan/);
-	assert.deepEqual(f.calls, ["Skip ahead to fractions.", "/plan"]);
+	await f.type("/unknown"); await f.key("Enter");
+	assert.match(f.editor.textContent!, /\/unknown/);
+	assert.equal(f.document.querySelector('[role="status"]'), null, "refused unknown command does not claim it was sent");
+	assert.deepEqual(f.calls, ["Skip ahead to fractions.", "/plan", "/unknown"]);
+});
+
+test("dismissed popup reopens after clearing or changing away from the dismissed draft", async () => {
+	const f = await fixture();
+	await f.type("/");
+	await f.key("Escape");
+	assert.equal(f.document.querySelector('[role="listbox"]'), null);
+	await f.type("");
+	await f.type("/");
+	assert.ok(f.document.querySelector('[role="listbox"]'), "popup reopens on / after clearing");
+	await f.type("/skip"); await f.key("Enter");
+	assert.equal(f.document.querySelector('[role="listbox"]'), null);
+	await f.type("/skip fractions"); await f.key("Enter");
+	await f.type("/skip");
+	assert.ok(f.document.querySelector('[role="listbox"]'), "popup reopens on /skip in a later draft");
+	await f.type("/pla"); await f.key("Tab");
+	assert.equal(f.document.querySelector('[role="listbox"]'), null);
+	await f.key("Enter");
+	await f.type("/pla");
+	assert.ok(f.document.querySelector('[role="listbox"]'), "popup reopens on /pla after a completed command submits");
+});
+
+test("thinking accepts max and case-insensitive levels, and bare /find preserves retained query", async () => {
+	const originalFetch = globalThis.fetch;
+	try {
+		const f = await fixture(); const requests: unknown[] = [];
+		const findEvents: unknown[] = [];
+		f.window.addEventListener("lh:kbd-find", event => findEvents.push((event as CustomEvent).detail));
+		globalThis.fetch = async (url, init) => {
+			requests.push([url, init?.body]);
+			const level = init?.body ? (JSON.parse(init.body as string) as { thinkingLevel?: string }).thinkingLevel : undefined;
+			return Response.json(init ? { settings: { model: { provider: "test", id: "model" }, thinkingLevel: level } } : { settings: { model: { provider: "test", id: "model" } } });
+		};
+		await f.type("/think MAX"); await f.key("Enter");
+		assert.deepEqual(requests, [["/api/chats/chat_test", undefined], ["/api/chats/chat_test/settings", JSON.stringify({ model: { provider: "test", id: "model" }, thinkingLevel: "max" })]]);
+		assert.match(f.document.querySelector('[role="status"]')!.textContent!, /Thinking level: max/);
+		await f.type("/find"); await f.key("Enter"); await f.key("Enter");
+		assert.deepEqual(findEvents, [undefined]);
+	} finally { globalThis.fetch = originalFetch; }
 });
