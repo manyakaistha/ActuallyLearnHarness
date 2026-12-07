@@ -116,6 +116,7 @@ test("index prefers real captions over prose, joins wrapped captions and skips o
 		"Figure 2: A caption that wraps onto a", "second line.", "Body text follows here.",
 		"Table 2: Results of the main comparison.", "Table 2 summarizes the results.",
 		"Figure 1: (a) test accuracy.", "Figure 1(a) shows the fraction.",
+		"<pad> <EOS> Figure 7: Attention heads.",
 		"Algorithm 1: Solve", "y = x (4)",
 	].join("\n\n"))]);
 	assert.equal(index.outline[0]?.heading, "Introduction");
@@ -124,6 +125,7 @@ test("index prefers real captions over prose, joins wrapped captions and skips o
 	assert.equal(find("table", "2")?.caption, "Table 2: Results of the main comparison.");
 	assert.equal(find("figure", "1")?.caption, "Figure 1: (a) test accuracy.");
 	assert.equal(find("figure", "9"), undefined);
+	assert.equal(find("figure", "7")?.caption, "Figure 7: Attention heads.");
 	assert.equal(find("equation", "3")?.captioned, false);
 	assert.equal(find("equation", "4")?.captioned, true);
 	assert(!index.references.some(r => r.number === "s"));
@@ -215,6 +217,37 @@ test("imported source resolution refuses arbitrary paths, enforces course scope 
 	await assert.rejects(paperInput(req({ sourceId: "src_paperfixture", courseId: "crs_missing" })), /outside this course/);
 	await assert.rejects(paperInput(req({ sourceId: "src_papergone" })), /Upload the file instead/);
 	assert.deepEqual((await paperInput(req({ sourceId: "src_paperfixture" }))).bytes, fixture);
+});
+
+test("model stage: a failed request is resent, and results on a table page need the page viewed", async () => {
+	const { createFauxCore, fauxAssistantMessage, fauxToolCall } = await import("@earendil-works/pi-ai");
+	const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
+	const turns: Record<string, number> = {};
+	let evidenceHistory = "";
+	const respond = (context: { messages: unknown[] }) => {
+		const text = JSON.stringify(context.messages);
+		const pass = text.includes("learning dossier skeleton") ? "skeleton" : text.includes("complete method") ? "method" : "evidence";
+		const turn = turns[pass] = (turns[pass] ?? 0) + 1;
+		if (pass === "skeleton" && turn === 1) return fauxAssistantMessage("", { stopReason: "error", errorMessage: "GitHub Copilot request failed. Check the connection." });
+		if (pass === "method") return fauxAssistantMessage("", { stopReason: "error", errorMessage: "GitHub Copilot usage limit reached." });
+		if (turn === (pass === "skeleton" ? 2 : 1)) return fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "all" })]);
+		const submit = (value: object) => fauxAssistantMessage([fauxToolCall("submit_dossier", value as Record<string, unknown>)]);
+		const table = { id: "T1", label: "Table 1", caption: "Table 1: Scores.", page: 1, showsWhat: "Scores", howToRead: "Rows" };
+		if (pass === "skeleton") return submit({ ...passes.skeleton, figures: [...passes.skeleton.figures, table] });
+		evidenceHistory = text;
+		return turn === 3 ? fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "1", dpi: 100 })]) : submit(passes.evidence);
+	};
+	faux.setResponses(Array.from({ length: 20 }, () => respond));
+	const withTable = page(" retrying");
+	withTable.runs.push({ text: "Table 1: Scores.", x: 72, y: 560 });
+	const result = await addPaper(tinyPdf([withTable]), { engine: { model: faux.getModel(), streamFn: faux.streamSimple }, retryDelaysMs: [0] }).completion;
+	assert.match(evidenceHistory, /View page 1 \(Table 1\) with pdf_render BEFORE/);
+	assert.equal(result.claims.length, 1, "the skeleton survives one failed request");
+	assert.equal(result.experiments.length, 1);
+	assert.equal(result.status, "partial");
+	assert.equal(result.notices.length, 1, result.notices.join("\n"));
+	assert.match(result.notices[0]!, /method pass failed: .*usage limit/);
+	assert.equal(turns.method, 1, "a quota refusal is not resent");
 });
 
 test("model stage: the real reader loop views equation pages, is corrected by the checks and links claims", async () => {

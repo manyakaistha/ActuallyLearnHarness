@@ -28,7 +28,9 @@ function kindOf(name: string): Reference["kind"] {
 	return lower.startsWith("fig") ? "figure" : lower === "table" ? "table" : lower.startsWith("eq") ? "equation" : "algorithm";
 }
 const labelOf = (kind: Reference["kind"], number: string) => `${kind[0]!.toUpperCase()}${kind.slice(1)} ${number}`;
-const plain = (line: string) => line.replace(/^[#>*\s-]+/, "").trim();
+// Drops Markdown markers and the symbol tokens a figure's own artwork can leave
+// in front of its caption ("<pad> Figure 4: …").
+const plain = (line: string) => line.replace(/^(?:<[^<>\s]{1,20}>|[#>*\s•|-])+/, "").trim();
 
 /** The caption line plus its wrapped continuation: stops at a line ending a
  *  sentence, at a visibly short line, or before the next caption. */

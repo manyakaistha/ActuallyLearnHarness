@@ -30,8 +30,6 @@ interface PassOutput { skeleton: SkeletonPass; method: MethodPass; evidence: Evi
  *  answer is kept and the remaining problems surface as dossier notices. */
 const SOFT_REJECTIONS = 2;
 const PASS_TIMEOUT_MS = 15 * 60_000;
-// Provider hiccups worth one fresh attempt (Copilot has returned 408 here).
-const TRANSIENT = /\b(408|409|429|5\d\d)\b|timed? ?out|overloaded|fetch failed|network|socket|ECONN|terminated/i;
 export interface PaperBuildOptions {
 	rebuild?: boolean;
 	arxivId?: string;
@@ -39,6 +37,8 @@ export interface PaperBuildOptions {
 	runPass?: (pass: DossierPass, pdfPath: string, index: PaperIndex) => Promise<unknown>;
 	/** Test seam substitutes only the model; the reader loop and validation stay real. */
 	engine?: PiEngine;
+	/** Test seam: how long the reader waits before resending a failed request. */
+	retryDelaysMs?: readonly number[];
 }
 export interface PaperActivity { paperId: string; phase: string; startedAt: number }
 const globals = globalThis as typeof globalThis & { __lhPaperBuilds?: Map<string, { promise: Promise<Dossier>; activity: PaperActivity }> };
@@ -88,6 +88,7 @@ interface PassContext {
 	ctx: CheckContext;
 	claims: SkeletonPass["claims"];
 	engine?: PiEngine;
+	retryDelaysMs?: readonly number[];
 	activity: (line: string) => void;
 }
 
@@ -112,6 +113,7 @@ async function modelPass<P extends DossierPass>(pass: P, input: PassContext): Pr
 		imageResize: { maxWidth: Math.min(1600, resize?.maxWidth ?? 1600), maxHeight: Math.min(1600, resize?.maxHeight ?? 1600), maxBytes: Math.min(180_000, resize?.maxBytes ?? 180_000), jpegQuality: resize?.jpegQuality ?? 85 },
 		sourcePolicy: resolvePolicy({ restricted: true, folders: [], files: [fs.realpathSync(input.pdfPath)] }),
 		maxIterations: 48,
+		retryDelaysMs: input.retryDelaysMs,
 		onActivity: line => input.activity(`${pass}: ${line}`),
 		submit: {
 			parameters: Type.Unsafe(z.toJSONSchema(schemas[pass])),
@@ -120,6 +122,15 @@ async function modelPass<P extends DossierPass>(pass: P, input: PassContext): Pr
 				if (pass === "method") for (const q of (part as MethodPass).equations) {
 					if (!rendered.has(q.page)) throw new Error(`View equation page ${q.page} with pdf_render BEFORE submitting ${q.id}.`);
 					if (!q.symbols.length) throw new Error(`Provide the symbol table for ${q.id}.`);
+				}
+				// Extracted tables lose their columns, so a result can silently move
+				// to another row: table numbers have to be read from the page image.
+				if (pass === "evidence") {
+					const { experiments, ablations } = part as EvidencePass;
+					for (const item of [...experiments, ...ablations]) {
+						const table = input.ctx.index.references.find(r => r.kind === "table" && r.captioned && r.page === item.page);
+						if (table && !rendered.has(item.page)) throw new Error(`View page ${item.page} (${table.label}) with pdf_render BEFORE submitting ${item.id}, then check every number against its own row and column.`);
+					}
 				}
 				const problems = passProblems(pass, part, input.claims, input.ctx);
 				if (problems.length && rejections++ < SOFT_REJECTIONS) {
@@ -136,13 +147,7 @@ async function modelPass<P extends DossierPass>(pass: P, input: PassContext): Pr
 
 async function runPass<P extends DossierPass>(pass: P, input: PassContext, opts: PaperBuildOptions): Promise<PassOutput[P]> {
 	if (opts.runPass) return parsePass(pass, await opts.runPass(pass, input.pdfPath, input.ctx.index));
-	try {
-		return await modelPass(pass, input);
-	} catch (error) {
-		if (!TRANSIENT.test(error instanceof Error ? error.message : String(error))) throw error;
-		input.activity(`${pass}: retrying after a provider error`);
-		return await modelPass(pass, input);
-	}
+	return modelPass(pass, input);
 }
 
 /** Claim evidence is the union of what the evidence pass linked and what each
@@ -187,7 +192,7 @@ async function build(id: string, bytes: Uint8Array, opts: PaperBuildOptions, act
 		if (index.imageOnlyPages.length) dossier.notices.push(`OCR not supported (v1): image-only pages ${index.imageOnlyPages.join(", ")}`);
 		await renderPages(id, index.pageCount, activity);
 
-		const input: PassContext = { pdfPath: path.join(paperDirectory(id), "paper.pdf"), ctx: checkContext(index, markdown), claims: [], engine: opts.engine, activity };
+		const input: PassContext = { pdfPath: path.join(paperDirectory(id), "paper.pdf"), ctx: checkContext(index, markdown), claims: [], engine: opts.engine, retryDelaysMs: opts.retryDelaysMs, activity };
 		const ran = new Set<DossierPass>();
 		const failed = (pass: DossierPass, reason: unknown) => { dossier.notices.push(`${pass} pass failed: ${reason instanceof Error ? reason.message : String(reason)}`); };
 		const withImages = (figures: SkeletonPass["figures"]) => figures.map(f => ({ ...f, image: paperPageName(Math.min(f.page, index.pageCount)) }));
