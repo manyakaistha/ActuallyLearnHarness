@@ -518,4 +518,154 @@ describe("Chat header Paper chip, Sidebar badge, and PDF source row action", () 
 		assert.doesNotMatch(tableHtml, /data-testid="source-row-menu-src_md"/);
 		assert.equal(studyPaperHref("src_pdf", "attention.pdf"), "/chat/new?mode=paper&sourceId=src_pdf&sourceLabel=attention.pdf");
 	});
+
+	it("refreshes Chat paperDossier on papers-changed and preserves initialPaperDossier when a snapshot omits it", async () => {
+		const { ServerEventsProvider } = await import("../components/server-events.tsx");
+		const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+		Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+		const listeners = new Map<string, Array<(data: string) => void>>();
+		const connect = () => ({
+			close() {},
+			onOpen() {},
+			onEvent(name: string, cb: (data: string) => void) {
+				const list = listeners.get(name) ?? [];
+				list.push(cb);
+				listeners.set(name, list);
+			},
+		});
+		let serverDossier: Dossier | null | undefined = parseDossier({ ...FIXTURE_DOSSIER_RAW, claims: [], components: [], experiments: [], limitations: [], status: "building" });
+		const fixtureFetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === "/api/models") {
+				const model = { id: "fixture-model", name: "Fixture", provider: "fixture", input: ["text"], reasoning: false, supportedLevels: ["off"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 1024 };
+				return Response.json({ models: [model], providers: [{ id: "fixture", label: "Fixture", keyPresent: true }], defaults: null, slots: { strong: { model: { provider: "fixture", id: "fixture-model" }, thinkingLevel: "off" } }, rolePins: {} });
+			}
+			if (url === "/api/settings") return Response.json({});
+			if (url === "/api/chats/one") return Response.json({ id: "one", messages: [], paper: { id: PAPER_ID, title: FIXTURE_ENTRY.title }, ...(serverDossier !== undefined ? { paperDossier: serverDossier } : {}) });
+			if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
+			if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
+			if (url === "/api/activity") return Response.json({ papers: [], jobs: [], pluginWorkers: [], extractions: [], graphRevision: 0 });
+			throw new Error(`Unexpected request: ${url}`);
+		}) as typeof fetch;
+
+		const mounted = await mountPluginChrome(
+			{ activate() {} },
+			<ServerEventsProvider connect={connect}>
+				<Chat
+					chatId="one"
+					title="Paper session"
+					initialMessages={[]}
+					initialConfigured
+					initialPaper={{ id: PAPER_ID, title: FIXTURE_ENTRY.title }}
+					initialPaperDossier={serverDossier}
+				/>
+			</ServerEventsProvider>,
+			{ pathname: "/chat/one", prepareDom: prepareChatDom, fetch: fixtureFetch },
+		);
+		try {
+			const doc = mounted.document;
+			assert.match(doc.querySelector('[data-testid="session-progress"]')?.textContent ?? "", /0 \/ 0 paper items touched/);
+
+			// Dossier finishes building and emits papers-changed; Chat should sync without a user turn.
+			serverDossier = FIXTURE_DOSSIER;
+			for (const cb of listeners.get("papers-changed") ?? []) {
+				await React.act(async () => { cb(JSON.stringify({ paperId: PAPER_ID })); });
+			}
+			await new Promise((r) => setTimeout(r, 20));
+			assert.match(doc.querySelector('[data-testid="session-progress"]')?.textContent ?? "", /0 \/ 4 paper items touched/);
+
+			// A partial snapshot omitting paperDossier must not clobber existing paperDossier state.
+			serverDossier = undefined;
+			for (const cb of listeners.get("record-changed") ?? []) {
+				await React.act(async () => { cb(JSON.stringify({ chatId: "one" })); });
+			}
+			await new Promise((r) => setTimeout(r, 20));
+			assert.match(doc.querySelector('[data-testid="session-progress"]')?.textContent ?? "", /0 \/ 4 paper items touched/);
+		} finally {
+			await mounted.close();
+			if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver);
+			else Reflect.deleteProperty(globalThis, "ResizeObserver");
+		}
+	});
+
+	it("PaperPanel clears pageError when papers-changed refreshes the paper", async () => {
+		const { ServerEventsProvider } = await import("../components/server-events.tsx");
+		const listeners = new Map<string, Array<(data: string) => void>>();
+		const connect = () => ({
+			close() {},
+			onOpen() {},
+			onEvent(name: string, cb: (data: string) => void) {
+				const list = listeners.get(name) ?? [];
+				list.push(cb);
+				listeners.set(name, list);
+			},
+		});
+		const buildingEntry: PaperEntry = { ...FIXTURE_ENTRY, status: "building" };
+		let currentEntry = buildingEntry;
+		const fixtureFetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === `/api/papers/${PAPER_ID}`) return Response.json({ paper: currentEntry, dossier: { ...FIXTURE_DOSSIER, status: currentEntry.status }, status: currentEntry.status, index: FIXTURE_INDEX });
+			if (url === "/api/activity") return Response.json({ papers: [], jobs: [], pluginWorkers: [], extractions: [], graphRevision: 0 });
+			throw new Error(`Unexpected request: ${url}`);
+		}) as typeof fetch;
+
+		const mounted = await mountPluginChrome(
+			{ activate() {} },
+			<ServerEventsProvider connect={connect}>
+				<PaperPanel
+					paper={{ id: PAPER_ID, title: FIXTURE_ENTRY.title }}
+					onClose={() => {}}
+					onWalkThroughFigure={() => {}}
+				/>
+			</ServerEventsProvider>,
+			{ pathname: "/chat/paper_1", fetch: fixtureFetch },
+		);
+		try {
+			await new Promise((r) => setTimeout(r, 20));
+			const doc = mounted.document;
+			const img = doc.querySelector<HTMLImageElement>('[data-testid="paper-page-viewer"] img');
+			assert.ok(img);
+			await React.act(async () => { img!.dispatchEvent(new doc.defaultView!.Event("error")); });
+			assert.match(doc.querySelector('[data-testid="paper-page-viewer"]')?.textContent ?? "", /Page 1 image not available yet/);
+
+			currentEntry = FIXTURE_ENTRY;
+			for (const cb of listeners.get("papers-changed") ?? []) {
+				await React.act(async () => { cb(JSON.stringify({ paperId: PAPER_ID })); });
+			}
+			await new Promise((r) => setTimeout(r, 20));
+			assert.ok(doc.querySelector('[data-testid="paper-page-viewer"] img'), "page 1 img should re-mount after papers-changed");
+		} finally {
+			await mounted.close();
+		}
+	});
+
+	it("NewSession switches to paper mode and source tab when Study-this-paper query props update", async () => {
+		const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+		Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+		const { NewSession } = await import("../components/new-session.tsx");
+		const fixtureFetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === "/api/models") return Response.json({ models: [], providers: [], defaults: null, slots: {}, rolePins: {} });
+			if (url === "/api/courses") return Response.json({ courses: [], membership: {} });
+			if (url === "/api/papers") return Response.json({ papers: [] });
+			if (url === "/api/activity") return Response.json({ papers: [], jobs: [], pluginWorkers: [], extractions: [], graphRevision: 0 });
+			throw new Error(`Unexpected request: ${url}`);
+		}) as typeof fetch;
+
+		const mounted = await mountPluginChrome(
+			{ activate() {} },
+			<NewSession initialConfigured mode="teach" />,
+			{ pathname: "/chat/new", prepareDom: prepareChatDom, fetch: fixtureFetch },
+		);
+		try {
+			assert.equal(mounted.document.querySelector('[data-testid="paper-draft-card"]'), null);
+			await mounted.render(<NewSession initialConfigured mode="paper" initialPaperSourceId="src_abc" initialPaperSourceLabel="paper.pdf" />);
+			assert.ok(mounted.document.querySelector('[data-testid="paper-draft-card"]'), "NewSession should switch to paper mode");
+			assert.ok(mounted.document.querySelector('[data-testid="paper-prefilled-source"]'), "NewSession should select prefilled source tab");
+		} finally {
+			await mounted.close();
+			if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver);
+			else Reflect.deleteProperty(globalThis, "ResizeObserver");
+		}
+	});
 });

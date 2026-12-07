@@ -345,6 +345,8 @@ export function Chat({
 	const [paperDossier, setPaperDossier] = useState(initialPaperDossier);
 	const [conclusion, setConclusion] = useState(initialConclusion);
 	const [paper, setPaper] = useState(initialPaper);
+	const paperRef = useRef(paper);
+	paperRef.current = paper;
 	const [conclusionPending, setConclusionPending] = useState(false);
 	const [conclusionError, setConclusionError] = useState<string>();
 	const reattachSettledRef = useRef<() => void>(() => {});
@@ -1230,7 +1232,7 @@ export function Chat({
 		if (Array.isArray(record.turns)) setTurns(record.turns);
 		setPricing(record.pricing);
 		setConclusion(record.conclusion);
-		setPaperDossier(record.paperDossier);
+		if (record.paperDossier !== undefined) setPaperDossier(record.paperDossier);
 		if (record.paper !== undefined) setPaper(record.paper);
 		// The continuation seam (contracts.ts protocol §4): a job result
 		// landing in the record leaves the agent owing a continuation — the
@@ -1661,6 +1663,12 @@ export function Chat({
 		// server's). Busy states ignore it: a running turn owns the view,
 		// and the write is 409-guarded against exactly that anyway.
 		if (p.chatId !== chatId) return;
+		if (localStreamRef.current || turnInFlightRef.current) return;
+		void syncFromServer();
+	});
+	useServerEvent("papers-changed", (p) => {
+		if (paperRef.current?.id !== p.paperId) return;
+		if (p.phase && p.phase !== "Reading method and evidence" && p.phase !== "ready" && p.phase !== "partial" && p.phase !== "failed") return;
 		if (localStreamRef.current || turnInFlightRef.current) return;
 		void syncFromServer();
 	});

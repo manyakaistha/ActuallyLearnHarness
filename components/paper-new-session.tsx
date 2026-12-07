@@ -411,6 +411,12 @@ export function usePaperDraft(opts: {
 	const [papers, setPapers] = useState<PaperEntry[]>([]);
 	const [loadingPapers, setLoadingPapers] = useState(false);
 	const [tab, setTab] = useState<PaperSourceTab>(opts.initialSourceId || opts.initialSourcePath ? "source" : "existing");
+	useEffect(() => {
+		if (opts.initialSourceId || opts.initialSourcePath) {
+			setTab("source");
+			setError("");
+		}
+	}, [opts.initialSourceId, opts.initialSourcePath]);
 	const [selectedPaperId, setSelectedPaperId] = useState("");
 	const [file, setFile] = useState<File | null>(null);
 	const [arxivInput, setArxivInput] = useState("");

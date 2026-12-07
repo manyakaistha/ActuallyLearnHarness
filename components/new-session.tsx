@@ -279,6 +279,9 @@ export function NewSession({
 }) {
 	const router = useRouter();
 	const [mode, setMode] = useState(initialMode);
+	useEffect(() => {
+		setMode(initialMode);
+	}, [initialMode]);
 	const paperDraft = usePaperDraft({
 		active: mode === "paper",
 		initialSourceId: initialPaperSourceId,
