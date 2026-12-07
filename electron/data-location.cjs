@@ -9,7 +9,7 @@ const { isSensitivePath } = require("./sensitive-paths.cjs");
 
 const STORE_MARKER = ".learnharness-store-id";
 const MANAGED_ITEMS = [
-	"chats", "graph", "course-files", "settings.json", "prompts", "themes",
+	"chats", "graph", "course-files", "papers", "settings.json", "prompts", "themes",
 	"plugins", "plugins-state.json", "core-plugin-data", "jobs", "debug",
 ];
 const STORE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

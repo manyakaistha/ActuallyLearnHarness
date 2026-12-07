@@ -1,0 +1,4 @@
+Read the complete paper's empirical evidence and limitations; submit structured findings.
+Experiments E1… follow the paper's experiment/table order. Give setup, baselines (array), metric, headlineNumbers (string containing faithful source numbers), supports (claim ids C1… by paper order), and physical PDF page. Cover main experiments and appendix evidence.
+Ablations A1…: removed component, observed effect, and mechanism (explicitly mark your inference if unstated), with page. Do not invent ablations absent from the paper.
+Limitations L1…: text, stated true/false, physical page. Mark your inferred limitations stated=false and tie them to a page's assumption or evidence. Quote numeric results exactly as extractable from the text; if a table is mangled, view it with pdf_render. Distinguish experiment results from mechanisms and speculation.

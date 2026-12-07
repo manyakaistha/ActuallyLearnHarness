@@ -140,3 +140,5 @@ export type { DataSyncSettings, DataSyncStatus, DataSyncNotice } from "./contrac
 
 export * from "./handouts.ts";
 export * from "./session-digest.ts";
+
+export * from "./contracts/paper.ts";
