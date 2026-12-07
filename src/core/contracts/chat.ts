@@ -18,6 +18,15 @@ import type { EmissionStats } from "./graph.ts";
  * graph writes. Reading an absent kind does not require a record migration. */
 export type ChatKind = "teach" | "practice" | "notes";
 
+export type HandoutTemplate = "revision" | "mistakes" | "session" | "cheatsheet";
+/** Session provenance retained by generated notes, independent of model history. */
+export interface SessionNotesSource {
+	kind: "sessions";
+	chatIds: string[];
+	courseId?: string;
+	template: HandoutTemplate;
+}
+
 /** One persisted native session under data/chats/<id>.json. Messages retain
  * native agent history; transcript rendering groups them into a separate view.
  * Usage, images, plan state and side conversations are session-owned records. */
@@ -31,6 +40,8 @@ export interface ChatRecord {
 	imageSnapshots?: Record<string, ImageSnapshot>;
 	/** The session's kind; an absent field reads as teach. */
 	kind?: ChatKind;
+	/** Provenance for an ordinary notes chat generated from saved sessions. */
+	notesSource?: SessionNotesSource;
 	/** Intended number of practice problems; absent on legacy sessions. */
 	practiceTarget?: number;
 	/** The session's plan tree, written by the native plan tools. */
@@ -302,6 +313,7 @@ export interface ChatSummary {
 	updatedAt: string;
 	/** Normalized kind (absent record field reads as teach). */
 	kind: ChatKind;
+	notesSource?: SessionNotesSource;
 	messageCount: number;
 	/** Transcript-derived phase: probe ends at successful probe_done completion;
 	 * plan ends at the first node-tagged teaching question call, not its answer. */

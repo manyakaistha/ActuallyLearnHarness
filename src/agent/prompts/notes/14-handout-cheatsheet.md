@@ -1,0 +1,1 @@
+Write a concise Cheat sheet: essential definitions, formulas with symbol meanings, decision rules, distinctions, and recorded pitfalls. Prioritize the selected sessions' actual content. Include a compact focus-area reminder and mark untested or uncovered topics. Avoid long exposition and unsupported additions.

@@ -76,3 +76,5 @@ export { customProviderGet, customProviderMutation } from "./custom-provider-htt
 export * from "./data-directory.ts";
 
 export { getMcpConfigSnippets } from "./mcp-config.ts";
+
+export { listHandouts, generateHandout, getHandoutDigest } from "./handouts.ts";

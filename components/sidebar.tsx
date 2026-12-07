@@ -35,6 +35,7 @@ import { PluginSidebarActions } from "@/components/plugin-chrome";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { InteractionLayersProvider, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { Handouts } from "@/components/handouts";
 import { StartupMessage, type StartupMessageOffer } from "@/components/startup-message";
 
 /**
@@ -915,6 +916,8 @@ export function SessionsSidebar() {
 					</button>
 				</PluginSidebarActions>
 
+				<button type="button" data-testid="handout-library-entry" className="mx-3 mb-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => window.dispatchEvent(new CustomEvent("lh:handout-library"))}>Notes &amp; handouts</button>
+
 				<div className="mx-3 mb-2 flex items-center gap-2">
 					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Sessions</span>
 					<Hint label="Search sessions" action="sessions-search" side="bottom">
@@ -1129,6 +1132,10 @@ export function SessionsSidebar() {
 						    anchor download; the route's Content-Disposition names the
 						    file. Sits with the management actions, above Delete (the
 						    destructive action stays last — the danger-fence law). */}
+						<button type="button" data-testid="ctx-make-handout" className="flex items-center rounded-lg px-2.5 py-1.5 text-left hover:bg-accent" onClick={() => {
+							const chatId = ctxChatId; setCtxChatId(null);
+							window.dispatchEvent(new CustomEvent("lh:handout-open", { detail: { chatId } }));
+						}}>Make handout</button>
 						<button
 							type="button"
 							data-testid="ctx-export-md"
@@ -1325,6 +1332,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 				<KeyboardShortcuts />
 				<PluginWidgets />
 				<StartupMessage />
+				<Handouts />
 			</SettingsDialogProvider></InteractionLayersProvider>
 		</HostContentRootContext.Provider>
 		</HostRouteLifetimeProvider>
