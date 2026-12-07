@@ -300,10 +300,10 @@ export function createDataSync(options: Options) {
 				const existingRoot = (await git(["rev-parse", "--show-toplevel"], signal)).trim();
 				if (fs.realpathSync(existingRoot) !== fs.realpathSync(directory)) throw new Error("Data directory must be its own git repository");
 				for (const [name, lines] of [[".gitignore", ignored], [".gitattributes", ["*.jsonl merge=union"]]] as const) {
-					const file = path.join(directory, name);
-					const existing = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+					const file = path.join(/* turbopackIgnore: true */ directory, name);
+					const existing = fs.existsSync(/* turbopackIgnore: true */ file) ? fs.readFileSync(/* turbopackIgnore: true */ file, "utf8") : "";
 					const missing = lines.filter(l => !existing.split("\n").includes(l));
-					if (missing.length) fs.writeFileSync(file, existing + (existing && !existing.endsWith("\n") ? "\n" : "") + missing.join("\n") + "\n");
+					if (missing.length) fs.writeFileSync(/* turbopackIgnore: true */ file, existing + (existing && !existing.endsWith("\n") ? "\n" : "") + missing.join("\n") + "\n");
 				}
 				const origin = await maybe(["remote", "get-url", "origin"], signal);
 				await git(origin === null ? ["remote", "add", "origin", remote] : ["remote", "set-url", "origin", remote], signal);
