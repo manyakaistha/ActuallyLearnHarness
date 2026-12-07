@@ -79,9 +79,10 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 	}, [controller]);
 
 	useEffect(() => {
-		const onFind = () => {
+		const onFind = (event: Event) => {
 			if (!isInteractionScopeEligible(scopeRef.current, controller)) return;
 			if (!open) previousFocus.current = document.activeElement as HTMLElement | null;
+			if (typeof (event as CustomEvent).detail?.text === "string") setQuery((event as CustomEvent).detail.text);
 			setOpen(true);
 			// A second Mod+F focuses/selects the retained query, not a second bar.
 			if (open) { inputRef.current?.focus({ preventScroll: true }); inputRef.current?.select(); }

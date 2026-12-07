@@ -50,6 +50,11 @@ export { kbdEventForAction };
 export function KeyboardShortcuts() {
 	const router = useRouter();
 	const [cheatOpen, setCheatOpen] = useState(false);
+	useEffect(() => {
+		const show = () => setCheatOpen(true);
+		window.addEventListener("lh:kbd-cheat-sheet", show);
+		return () => window.removeEventListener("lh:kbd-cheat-sheet", show);
+	}, []);
 	const { open: openSettings } = useSettingsDialog();
 	const controller = useOptionalInteractionLayers();
 	const { manager } = usePlugins();
@@ -193,6 +198,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 					<span id={headingId} role="heading" aria-level={2} className="text-sm font-medium text-card-foreground">Keyboard shortcuts</span>
 					<span className="text-xs text-muted-foreground">Esc to close</span>
 				</div>
+				<p className="mb-3 text-xs text-muted-foreground">Type /help in a session composer to see slash commands.</p>
 				{scopes.map((scope) => {
 					const actions = KEYBOARD_ACTIONS.filter((a) => a.scope === scope);
 					if (actions.length === 0) return null;
