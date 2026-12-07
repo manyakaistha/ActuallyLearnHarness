@@ -10,7 +10,7 @@ import { setModelCatalogOverlay } from "../agent/models.ts";
 import { AUTH_PROVIDER_KEYS } from "../core/auth-keys.ts";
 import type { ModelCatalogRefreshOutcome } from "../core/contracts/models.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
-import { keyValue } from "./keys.ts";
+import { providerKeyPresent } from "./keys.ts";
 import { readBoundedJson } from "./custom-provider-body.ts";
 
 const FILE = path.join(/* turbopackIgnore: true */ DEFAULT_DATA_ROOT, "model-catalog.json");
@@ -19,9 +19,8 @@ const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 const MAX_SHARD_ROWS = 2000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
-// Built-in API-key chat providers; shards like `openai` also supply validated
-// OpenAI Responses metadata for connected ChatGPT subscriptions. Existing
-// dynamic/connected routes (e.g. Radius, OAuth, Claude Code, Antigravity, user endpoints) are not pi.dev shards.
+// Only the picker’s builtin API-key chat providers. Existing dynamic/connected
+// routes (e.g. Radius, OAuth, Claude Code and user endpoints) are not pi.dev shards.
 const keyProviders = new Set(AUTH_PROVIDER_KEYS.map(({ id }) => id));
 const builtins = new Map(builtinProviders().flatMap((provider) => {
 	const models = provider.getModels();
@@ -61,20 +60,21 @@ const rowSchema = z.object({
 	maxTokens: tokens,
 });
 
-// Pi 1.4.0 wire flags, per transport. Unknown behavior fails closed; the
+// Pi 1.7.0 wire flags, per transport. Unknown behavior fails closed; the
 // descriptors below are bounded values, never arbitrary request arguments.
 const flag = z.boolean().optional();
 const sessionAffinity = z.enum(["openai", "openai-nosession", "openrouter"]).optional();
+const cacheKeyMode = z.enum(["auto", "enabled", "disabled"]).optional();
 const commonOpenAI = {
 	supportsDeveloperRole: flag, supportsMidConvoSystemMessages: flag, supportsStrictMode: flag,
 	supportsOpenAIGrammarTools: flag, supportsLongCacheRetention: flag,
-	sessionAffinityFormat: sessionAffinity,
+	sessionAffinityFormat: sessionAffinity, promptCacheKeyMode: cacheKeyMode,
 };
 const completionsCompat = z.strictObject({
 	...commonOpenAI,
 	supportsStore: flag, supportsReasoningEffort: flag, supportsUsageInStreaming: flag, supportsFinishReason: flag,
-	requiresToolResultName: flag, requiresAssistantAfterToolResult: flag,
-	requiresThinkingAsText: flag, requiresReasoningContentOnAssistantMessages: flag,
+	requiresToolResultName: flag, requiresAssistantAfterToolResult: flag, requiresNonNullAssistantContent: flag,
+	requiresToolsWithToolHistory: flag, requiresThinkingAsText: flag, requiresReasoningContentOnAssistantMessages: flag,
 	maxTokensField: z.enum(["max_tokens", "max_completion_tokens"]).optional(),
 	thinkingFormat: z.enum(["openai", "openrouter", "deepseek", "together", "baseten", "zai", "qwen", "chat-template", "qwen-chat-template", "string-thinking", "ant-ling"]).optional(),
 	zaiToolStream: flag, supportsThinkingTokenBudget: flag, supportsMidConvoToolAdditions: flag, sendSessionAffinityHeaders: flag,
@@ -86,20 +86,24 @@ const responsesCompat = z.strictObject({
 	...commonOpenAI,
 	supportsAdditionalTools: flag, supportsToolSearch: flag, supportsExplicitPromptCacheMode: flag,
 	supportsMidConvoEffort: flag, supportsMaxOutputTokens: flag,
+	// Present in bundled data for xAI, even though today's Responses adapter ignores it.
+	supportsReasoningEffort: flag,
 });
 const anthropicCompat = z.strictObject({
 	forceAdaptiveThinking: flag, supportsTemperature: flag, supportsEagerToolInputStreaming: flag, supportsCacheControlOnTools: flag,
 	supportsLongCacheRetention: flag, sendSessionAffinityHeaders: flag, sessionAffinityFormat: z.literal("openrouter").optional(),
 	allowEmptySignature: flag, supportsStrictTools: flag, supportsMidConvoEffort: flag,
-	supportsMidConvoSystemMessages: flag, supportsMidConvoToolChanges: flag,
+	supportsMidConvoSystemMessages: flag, supportsMidConvoToolChanges: flag, supportsMessageThreads: flag,
 });
-const mistralCompat = z.strictObject({ supportsMidConvoSystemMessages: flag });
+const mistralCompat = z.strictObject({ supportsMidConvoSystemMessages: flag, supportsStrictMode: flag });
+const googleCompat = z.strictObject({ supportsStrictMode: flag });
+const bedrockCompat = z.strictObject({ supportsStrictMode: flag, supportsReasoningReplay: flag });
 const noCompat = z.strictObject({});
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function catalogRows(body: unknown): unknown[] {
-	// Pi accepts an array, a {models:[]} envelope, or an id map.
+	// Pi 1.5.x accepts an array, a {models:[]} envelope, or an id map.
 	const rows = Array.isArray(body) ? body : record(body) ? ("models" in body ? body.models : Object.values(body)) : null;
 	if (!Array.isArray(rows) || rows.length > MAX_SHARD_ROWS || !rows.every((row) => record(row) && typeof row.id === "string")) {
 		throw new Error("Invalid pi.dev catalog");
@@ -129,9 +133,11 @@ function checkedCompat(api: Api, baselines: readonly Model<Api>[], raw: unknown)
 		}
 		default:
 			if (chatTemplateArgs !== undefined || chatTemplateKwargs !== undefined) throw new Error("Unexpected pi.dev model template");
-			if (api === "openai-responses") return responsesCompat.parse(claims);
+			if (api === "openai-responses" || api === "azure-openai-responses" || api === "openai-codex-responses") return responsesCompat.parse(claims);
 			if (api === "anthropic-messages") return anthropicCompat.parse(claims);
 			if (api === "mistral-conversations") return mistralCompat.parse(claims);
+			if (api === "google-generative-ai" || api === "google-vertex") return googleCompat.parse(claims);
+			if (api === "bedrock-converse-stream") return bedrockCompat.parse(claims);
 			noCompat.parse(claims);
 			return undefined;
 	}
@@ -214,9 +220,7 @@ async function fetchShard(provider: string, signal: AbortSignal): Promise<Model<
 }
 
 async function refresh(state: State): Promise<ModelCatalogRefreshOutcome> {
-	const configured = new Set(
-		AUTH_PROVIDER_KEYS.filter(({ id, envVar }) => builtins.has(id) && keyValue(envVar) !== undefined).map(({ id }) => id),
-	);
+	const configured = new Set(AUTH_PROVIDER_KEYS.filter(({ id }) => builtins.has(id) && providerKeyPresent(id)).map(({ id }) => id));
 	if (builtins.has("openai") && await syncChatGPTStatus()) configured.add("openai");
 	if (!configured.size) return "no-providers";
 	const controller = new AbortController();

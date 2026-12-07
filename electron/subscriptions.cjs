@@ -1,7 +1,7 @@
 "use strict";
 const { randomUUID } = require("node:crypto");
 const path = require("node:path");
-const { createRequire, registerHooks } = require("node:module");
+const { registerHooks } = require("node:module");
 const { pathToFileURL } = require("node:url");
 const { PROVIDERS, fileStore, validateCredential, safeHttps, failure } = require("./subscription-store.cjs");
 const { discoverCopilotModels } = require("./copilot-catalog.cjs");
@@ -22,17 +22,19 @@ const MESSAGES = {
 function publicError(error) { return MESSAGES[error?.code] ?? MESSAGES.unavailable; }
 /** Resolve the SAME SDK installation as the standalone server, through public exports. */
 async function loadSubscriptionSDK(baseDirectory) {
-	const resolve = createRequire(path.join(baseDirectory, "package.json"));
-	const load = (id) => {
-		// Pi exports are import-only. Resolve the public export with ESM
-		// conditions, then remove this synchronous, exact-specifier hook
-		// BEFORE evaluation; no private package path or global hook remains.
+	const parentURL = pathToFileURL(path.join(baseDirectory, "package.json")).href;
+	const load = async (id) => {
+		// require.resolve does not honor the import-only export condition on
+		// every supported Node version. Resolve through the ESM loader instead,
+		// from the selected standalone installation. The exact synthetic URL
+		// also keeps separate installations out of the import-resolution cache.
+		const request = `lh-subscription-sdk:${encodeURIComponent(parentURL)}:${encodeURIComponent(id)}`;
 		const hook = registerHooks({ resolve(specifier, context, next) {
-			return next(specifier, specifier === id ? { ...context, conditions: [...context.conditions, "import"] } : context);
+			if (specifier !== request) return next(specifier, context);
+			hook.deregister(); // No hook remains while SDK code evaluates.
+			return next(id, { ...context, parentURL });
 		} });
-		let file;
-		try { file = resolve.resolve(id); } finally { hook.deregister(); }
-		return import(pathToFileURL(file).href);
+		try { return await import(request); } finally { hook.deregister(); }
 	};
 	const [sdk, copilot, xai] = await Promise.all([load("@earendil-works/pi-ai"), load("@earendil-works/pi-ai/providers/github-copilot"), load("@earendil-works/pi-ai/providers/xai")]);
 	return { ...sdk, ...copilot, ...xai };

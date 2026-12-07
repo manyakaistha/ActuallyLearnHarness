@@ -3,13 +3,20 @@
  * (vision-extraction-coverage.md): run the pipeline over ONE session's
  * uncovered content, whatever its size — the user's answer to an aborted
  * run, a pipeline error, or a session that went dormant under the chunk
- * budget. The pipeline itself batches under the graph.extractionChunkTokens setting (extraction-UX redesign,
- * 2026-09-24) and
- * checkpoints coverage per merged batch, so this is the same run the
- * scheduler fires, just user-initiated. A restart cancels and awaits the
- * previous run before resuming checkpoints. 409 protects active teaching turns.
+ * budget. Admission checks readiness before acknowledging 202; 409 means
+ * already running, 200 means no work started, and readiness refusals return
+ * 503. Once admitted, the same pipeline used by the automatic trigger
+ * checkpoints coverage per successful batch; later failures are reflected
+ * in session coverage.
  */
-import { extraction, isTurnRunning, getChat } from "@/src/server";
+import { ModelsNotConfiguredError, ProviderKeyMissingError } from "@/src/core";
+import {
+	extraction,
+	ExtractionStageUnavailableError,
+	formatExtractionError,
+	getChat,
+	isTurnRunning,
+} from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -20,17 +27,49 @@ export async function POST(request: Request) {
 	} catch {
 		return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	}
-	const chatId = body && typeof body === "object" ? (body as { chatId?: unknown }).chatId : undefined;
-	if (typeof chatId !== "string" || chatId === "") {
-		return Response.json({ error: 'Body must be {chatId: string}' }, { status: 400 });
+	if (!body || typeof body !== "object" || Array.isArray(body)) {
+		return Response.json({ error: "Body must be {chatId: string}" }, { status: 400 });
 	}
-
-	if (!getChat(chatId)) return Response.json({ error: "Session not found" }, { status: 404 });
-	if (isTurnRunning(chatId)) return Response.json({ error: "Wait for the active turn to finish before extracting" }, { status: 409 });
-	// Fire-and-forget, like the trigger: the dock + the coverage panel's
-	// running flags track progress; the promise never blocks the response.
-	void extraction.resumeExtraction(chatId).catch((err: unknown) => {
-		console.error(`[chat ${chatId}] manual extraction failed:`, err);
-	});
-	return Response.json({ started: true }, { status: 202 });
+	const chatId = (body as { chatId?: unknown }).chatId;
+	if (typeof chatId !== "string" || chatId === "") {
+		return Response.json({ error: "Body must be {chatId: string}" }, { status: 400 });
+	}
+	const record = getChat(chatId);
+	if (!record) {
+		return Response.json({ error: "Unknown chat" }, { status: 404 });
+	}
+	if (record.kind === "practice") {
+		return Response.json({ error: "Practice sessions do not extract into the knowledge graph." }, { status: 400 });
+	}
+	if (isTurnRunning(chatId)) return Response.json({ error: "Wait for the active turn to finish before extracting", code: "turn_running" }, { status: 409 });
+	try {
+		const started = await extraction.startExtraction(chatId, { restart: (body as { restart?: unknown }).restart === true });
+		if (started.status === "already_running") {
+			return Response.json({ error: "An extraction run is already in flight for this session" }, { status: 409 });
+		}
+		if (started.status === "not_found") {
+			return Response.json({ error: "Unknown chat" }, { status: 404 });
+		}
+		if (started.status === "nothing_uncovered" || started.status === "cancelled") {
+			return Response.json({ started: false }, { status: 200 });
+		}
+		// Fire-and-forget after admission. Coverage now reflects the running
+		// job, or its terminal state if it completed before this response.
+		void started.done.catch((err: unknown) => {
+			console.error(`[chat ${chatId}] manual extraction failed:`, err);
+		});
+		return Response.json({ started: true }, { status: 202 });
+	} catch (err: unknown) {
+		if (err instanceof ModelsNotConfiguredError) {
+			return Response.json(err.envelope, { status: 503 });
+		}
+		if (err instanceof ProviderKeyMissingError) {
+			return Response.json(err.envelope, { status: 503 });
+		}
+		if (err instanceof ExtractionStageUnavailableError) {
+			return Response.json({ error: err.message, code: "model_unavailable" }, { status: 503 });
+		}
+		console.error(`[chat ${chatId}] manual extraction failed to start:`, err);
+		return Response.json({ error: formatExtractionError(err) }, { status: 503 });
+	}
 }

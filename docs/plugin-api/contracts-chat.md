@@ -101,7 +101,7 @@ Practice uses the adaptive-practice agent without teaching extraction or
 graph writes. Reading an absent kind does not require a record migration.
 
 ```ts
-export type ChatKind = "teach" | "practice";
+export type ChatKind = "teach" | "practice" | "notes";
 ```
 
 ## ChatListItem
@@ -168,6 +168,7 @@ export interface ChatRecord {
     messages: LhMessage[];
     imageSnapshots?: Record<string, ImageSnapshot>;
     kind?: ChatKind;
+    practiceTarget?: number;
     tree?: PlanTree;
     turns?: TurnUsage[];
     extractions?: ExtractionRunUsage[];
@@ -188,6 +189,7 @@ export interface ChatRecord {
 - [messages](#chatrecord-messages)
 - [imageSnapshots](#chatrecord-imagesnapshots)
 - [kind](#chatrecord-kind)
+- [practiceTarget](#chatrecord-practicetarget)
 - [tree](#chatrecord-tree)
 - [turns](#chatrecord-turns)
 - [extractions](#chatrecord-extractions)
@@ -239,6 +241,14 @@ The session's kind; an absent field reads as teach.
 
 ```ts
 kind?: ChatKind;
+```
+
+### ChatRecord practiceTarget
+
+Intended number of practice problems; absent on legacy sessions.
+
+```ts
+practiceTarget?: number;
 ```
 
 ### ChatRecord tree

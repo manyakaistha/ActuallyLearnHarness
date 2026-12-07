@@ -42,6 +42,7 @@ export interface SessionCoverage {
 	running: boolean;
 	error?: string;
 	lastFoldedAt: string | null;
+	lastError?: string | null;
 }
 
 /** One session's coverage read — null on transport/404 (callers render
@@ -82,25 +83,76 @@ export async function fetchGraphRead(): Promise<GraphRead | null> {
 	}
 }
 
-/** The manual-extract seam, shared by both surfaces. 409 is BENIGN (the
- *  run is already in flight) — returns "running" so the caller flips to the
- *  optimistic/running state instead of an error. Returns false only on a
- *  real failure, where the caller reverts. */
-async function requestExtract(chatId: string): Promise<string | null> {
+export type RequestExtractResult =
+	| { ok: true; started: boolean; running: boolean }
+	| { ok: false; error: string };
+
+/** The manual-extract seam, shared by surfaces and unit tests.
+ *  202 started → { ok: true, started: true, running: true }
+ *  200 nothing uncovered → { ok: true, started: false, running: false }
+ *  409 already running (benign) → { ok: true, started: false, running: true }
+ *  4xx/5xx/network → { ok: false, error } */
+export async function requestExtract(chatId: string, restart = false): Promise<RequestExtractResult> {
 	try {
 		const res = await fetch("/api/graph/coverage/extract", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ chatId }),
+			body: JSON.stringify({ chatId, ...(restart ? { restart: true } : {}) }),
 		});
-		if (!res.ok) {
-			const body = await res.json().catch(() => ({})) as {error?: string};
-			return body.error ?? "Could not start extraction. Please retry.";
+		let body: { started?: unknown; error?: unknown; code?: unknown } | null = null;
+		try {
+			body = (await res.json()) as { started?: unknown; error?: unknown; code?: unknown };
+		} catch {
+			body = null;
 		}
-		return null;
+		if (res.status === 409 && body?.code !== "turn_running") return { ok: true, started: false, running: true };
+		if (res.ok) {
+			const started = body?.started === true || res.status === 202;
+			return { ok: true, started, running: started };
+		}
+		const message =
+			typeof body?.error === "string" && body.error.trim().length > 0
+				? body.error
+				: "Could not start extraction.";
+		return { ok: false, error: message };
 	} catch {
-		return "Could not reach the server. Please retry.";
+		return { ok: false, error: "Could not reach the server to start extraction." };
 	}
+}
+
+/** Serialize reads and coalesce any triggers that arrive during a read into
+ * one trailing read. In particular, a POST reconciliation must use a read
+ * started AFTER the POST, not share a pre-POST snapshot. A slow read still
+ * publishes its result even when another poll or activity refresh is due. */
+function useCoverageLoader(chatId: string, apply: (next: SessionCoverage | null) => void) {
+	type Read = Promise<void>;
+	const sessionRef = useRef<{ active: Read | null; queued: Read | null } | null>(null);
+	useEffect(() => {
+		const session = { active: null, queued: null };
+		sessionRef.current = session;
+		return () => { sessionRef.current = null; };
+	}, [chatId]);
+	return useCallback(() => {
+		const session = sessionRef.current;
+		if (!session) return Promise.resolve();
+		const read = async () => {
+			if (sessionRef.current !== session) return;
+			session.queued = null;
+			const next = await fetchCoverage(chatId);
+			if (sessionRef.current === session) apply(next);
+		};
+		if (session.queued) return session.queued;
+		const start = () => {
+			const active = read().finally(() => {
+				if (session.active === active) session.active = null;
+			});
+			session.active = active;
+			return active;
+		};
+		if (!session.active) return start();
+		session.queued = session.active.then(start);
+		return session.queued;
+	}, [chatId, apply]);
 }
 
 // ─── The sidebar context menu's coverage block ──────────────────────────────
@@ -109,40 +161,51 @@ async function requestExtract(chatId: string): Promise<string | null> {
  * The info block at the bottom of the session context menu (owner-locked
  * redesign): what the extractor hasn't covered yet, plus the manual Extract
  * affordance — visually separated from Rename/Delete below (those stay the
- * two session-management actions). Fetched ON MENU OPEN (the block mounts
- * with the menu — on-demand, never eagerly), polled at 2s while a run is
- * in flight so the numbers settle live. No coverage (fetch failed, 404):
+ * two session-management actions). Fetched on menu open and on activity
+ * refresh while mounted, polled at 2s while a run is in flight. No coverage (fetch failed, 404):
  * the whole block renders nothing — no fake zeros.
  */
 export function CoverageMenuBlock({ chatId }: { chatId: string }) {
-	const refreshActivity = useActivity().refresh;
+	return <SessionCoverageMenu key={chatId} chatId={chatId} />;
+}
+
+function SessionCoverageMenu({ chatId }: { chatId: string }) {
+	const { feed, refresh: refreshActivity } = useActivity();
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
-	const [requestError, setRequestError] = useState<string | null>(null);
-	const [extracting, setExtracting] = useState(false); // optimistic until the server says running
-	const lastUncoveredRef = useRef<number | null>(null);
+	const lastCoverageRef = useRef<SessionCoverage | null>(null);
+	const [extracting, setExtracting] = useState(false); // optimistic until the server responds
+	const [actionError, setActionError] = useState<string | null>(null);
+	const [statusReadFailed, setStatusReadFailed] = useState(false);
+	const submittingRef = useRef(false);
+	const mountedRef = useRef(true);
 
-	const load = useCallback(async () => {
-		const next = await fetchCoverage(chatId);
-		if (next === null) return;
-		// The optimistic state stands down once the server says running, or
-		// once the fold moved coverage (the run finished).
-		if (
-			next.running || next.error ||
-			(lastUncoveredRef.current !== null && next.uncoveredTokens !== lastUncoveredRef.current)
-		) {
-			setExtracting(false);
-		}
-		lastUncoveredRef.current = next.uncoveredTokens;
-		setCoverage(next);
-	}, [chatId]);
-
-	// On MENU OPEN (the block mounts with the menu — on-demand, never
-	// eagerly): one read, then the 2s poll below takes over while running.
 	useEffect(() => {
-		lastUncoveredRef.current = null;
-		setExtracting(false);
+		mountedRef.current = true;
+		return () => { mountedRef.current = false; };
+	}, []);
+
+	const applyCoverage = useCallback((next: SessionCoverage | null) => {
+		if (next === null) {
+			setStatusReadFailed(true);
+			return;
+		}
+		const prev = lastCoverageRef.current;
+		// Clear a previous click error only when the server reports new
+		// extraction activity or a changed outcome, not on a stale error read.
+		if (next.running || (prev && (prev.lastError !== next.lastError || prev.lastFoldedAt !== next.lastFoldedAt))) {
+			setActionError(null);
+		}
+		lastCoverageRef.current = next;
+		setStatusReadFailed(false);
+		setCoverage(next);
+	}, []);
+	const load = useCoverageLoader(chatId, applyCoverage);
+
+	// On menu open and on the existing debounced activity refresh, including
+	// failures/completions too fast for a running row to appear in the feed.
+	useEffect(() => {
 		void load();
-	}, [load]);
+	}, [load, feed]);
 
 	// While a run is in flight the block polls at 2s (the old panel's
 	// open-only cadence, bounded to the running state) — the numbers
@@ -151,28 +214,39 @@ export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 	// and the events channel is per phase — that granularity gap is why
 	// this bounded, run-scoped poll stays.
 	useEffect(() => {
-		if (coverage?.running !== true && !extracting) return;
+		if (coverage?.running !== true) return;
 		const timer = setInterval(() => void load(), 2000);
 		return () => clearInterval(timer);
-	}, [load, coverage?.running, extracting]);
+	}, [load, coverage?.running]);
 
 	if (coverage === null) return null;
 
 	const onExtract = async () => {
-		setRequestError(null);
+		if (submittingRef.current) return;
+		submittingRef.current = true;
+		setActionError(null);
+		setStatusReadFailed(false);
 		setExtracting(true);
-		// The dock's start-site nudge (the 202 registers the run before the
-		// response; a 409 means one is already in flight) — refresh so the
-		// run surfaces at once either way.
-		refreshActivity();
-		const error = await requestExtract(chatId);
-		if (error) { setRequestError(error); setExtracting(false); }
-		void load();
+		try {
+			const result = await requestExtract(chatId, coverage.running);
+			if (result.ok && result.running) refreshActivity();
+			if (!mountedRef.current) return;
+			// Reconcile against authoritative coverage, including fast failures.
+			// Apply the POST refusal AFTER the read so an older server error
+			// cannot replace the current action's more useful error.
+			await load();
+			if (!mountedRef.current) return;
+			if (!result.ok) setActionError(result.error);
+		} finally {
+			submittingRef.current = false;
+			if (mountedRef.current) setExtracting(false);
+		}
 	};
 	return (
 		<CoverageMenuBody
-			coverage={requestError ? {...coverage, error: requestError} : coverage}
+			coverage={coverage}
 			extracting={extracting}
+			error={actionError ?? (statusReadFailed ? "Could not refresh extraction status." : null)}
 			onExtract={() => void onExtract()}
 		/>
 	);
@@ -184,15 +258,18 @@ export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 export function CoverageMenuBody({
 	coverage,
 	extracting,
+	error,
 	onExtract,
 }: {
 	coverage: SessionCoverage;
 	/** Click-pending (optimistic) until the server says running. */
 	extracting: boolean;
+	error?: string | null;
 	onExtract: () => void;
 }) {
 	const busy = coverage.running || extracting;
 	const complete = coverage.uncoveredTokens === 0 && coverage.uncoveredCount === 0;
+	const visibleError = !busy ? (error ?? coverage.lastError ?? coverage.error ?? null) : null;
 	return (
 		<div data-testid="ctx-coverage" className="flex flex-col gap-1 px-2.5 pt-1 pb-2">
 			{busy ? (
@@ -212,6 +289,14 @@ export function CoverageMenuBody({
 					</span>
 				</span>
 			)}
+			{visibleError && (
+				<span
+					data-testid="ctx-coverage-error"
+					className="text-[11px] leading-snug text-destructive break-words"
+				>
+					{visibleError}
+				</span>
+			)}
 			<button
 				type="button"
 				data-testid="ctx-extract"
@@ -219,7 +304,7 @@ export function CoverageMenuBody({
 				disabled={extracting || complete}
 				className="flex items-center justify-center rounded-lg border px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent"
 			>
-				{busy ? "Restart Extraction" : "Resume Extraction"}
+				{busy ? "Restart Extraction" : "Extract"}
 			</button>
 		</div>
 	);
@@ -249,6 +334,10 @@ export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
  * threshold/kill-switch re-read live).
  */
 export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
+	return <SessionCoverageRing key={chatId} chatId={chatId} refreshKey={refreshKey} />;
+}
+
+function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
 	const [graph, setGraph] = useState<GraphRead | null>(null);
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
 	const [open, setOpen] = useState(false);
@@ -257,13 +346,13 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	const panelRef = useRef<HTMLDivElement>(null);
 	const popupLayer = usePopoverDismiss(rootRef, open && graph !== null && graph.enabled && coverage !== null, () => setOpen(false), { layerRootRef: panelRef });
 
-	// The activity/refresh chain (the dispatch's seam): runs can fire from
-	// OTHER surfaces (the sidebar menu's Extract, the turn pipeline, another
-	// tab) — no turn-settle bump announces those to this page. The dock's
-	// feed knows; a run for THIS session appearing or settling in it
-	// re-reads coverage (same runs-empty-transition the graph view rides).
+	// The dock's debounced activity refresh also observes fast runs and
+	// preflight failures that never appear as a running row in a feed read.
 	const feed = useActivity().feed;
-	const runHere = feed.extractions.some((run) => run.chatId === chatId);
+	const applyCoverage = useCallback((next: SessionCoverage | null) => {
+		if (next !== null) setCoverage(next);
+	}, []);
+	const load = useCoverageLoader(chatId, applyCoverage);
 
 	useSettingsSaved((section) => {
 		if (section === "graph") setNonce((n) => n + 1);
@@ -278,12 +367,8 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	}, [nonce]);
 
 	useEffect(() => {
-		let alive = true;
-		void fetchCoverage(chatId).then((c) => alive && setCoverage(c));
-		return () => {
-			alive = false;
-		};
-	}, [chatId, refreshKey, nonce, runHere]);
+		void load();
+	}, [load, refreshKey, nonce, feed]);
 
 	// While a run is in flight: poll at 2s so the ring DRAINS as folds land
 	// and settles at zero when the run completes (the "resets on
@@ -293,13 +378,9 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	// this bounded, run-scoped poll stays.
 	useEffect(() => {
 		if (coverage?.running !== true) return;
-		const timer = setInterval(() => {
-			void fetchCoverage(chatId).then((c) => {
-				if (c !== null) setCoverage(c);
-			});
-		}, 2000);
+		const timer = setInterval(() => void load(), 2000);
 		return () => clearInterval(timer);
-	}, [chatId, coverage?.running]);
+	}, [load, coverage?.running]);
 
 	// Vanishes entirely when the graph is off, or before the first honest
 	// read (no fake zeros — the doctrine).
@@ -416,7 +497,15 @@ export function CoverageRingDetail({ coverage, chunkTokens, autoExtract = true }
 				{coverage.running && (
 					<div className="flex justify-between gap-2" data-testid="coverage-ring-running">
 						<span>Status</span>
-						<span className="text-card-foreground">Extracting ({coverage.coveredCount}/{coverage.totalMessages})…</span>
+						<span className="text-card-foreground">extracting…</span>
+					</div>
+				)}
+				{!coverage.running && coverage.lastError && (
+					<div
+						data-testid="coverage-ring-error"
+						className="mt-1 border-t pt-1.5 text-[11px] leading-snug text-destructive break-words"
+					>
+						{coverage.lastError}
 					</div>
 				)}
 			</div>
