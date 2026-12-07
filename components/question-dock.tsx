@@ -53,8 +53,7 @@ import { CONFIDENCE_COLORS, confidenceRailStyle } from "@/components/confidence-
  * with Submit docked inside it exactly like the chat composer's send.
  *
  * The thinking field is the transfer channel of the whole product (wave-2):
- * never called "optional", Enter makes a NEWLINE (it is for dumping — soon
- * dictated, not typed), submission is the button only, and its size scales
+ * never called "optional", Enter submits and Shift+Enter makes a newline; its size scales
  * with the phase (probing stays quick; teaching invites depth). The
  * "Other…" option is an editable option ROW — circle + inline input,
  * styled like its siblings — so picking Other never displaces thinking.
@@ -497,7 +496,7 @@ function QuestionDockForm({
 	const optionCount = qd.mode === "text" ? 0 : qd.options.length;
 	const rowCount = qd.mode === "text" ? 0 : optionCount + 1;
 
-	const kbdAct = (idx: number) => {
+	const kbdAct = (idx: number, focusOther = true) => {
 		if (idx < optionCount) toggle(idx);
 		else if (kind === "quiz")
 			setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }));
@@ -512,7 +511,7 @@ function QuestionDockForm({
 			// the field.
 			if (sel.otherSelected) setSel((prev) => ({ ...prev, otherSelected: false, dontKnow: false }));
 			else {
-				otherInputRef.current?.focus();
+				if (focusOther) otherInputRef.current?.focus();
 				selectOther();
 			}
 		}
@@ -564,8 +563,16 @@ function QuestionDockForm({
 			}
 			// Keys from a typing surface keep their meaning (arrows move
 			// the caret, space types).
-			if (typing || modded) return;
-			if (e.key === "ArrowDown") {
+			if (typing || modded || e.isComposing) return;
+			if (/^[1-9]$/.test(e.key)) {
+				// Range inputs and selects are controls too: digits belong to them.
+				if (t?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+				const idx = Number(e.key) - 1;
+				if (idx >= rowCount) return;
+				e.preventDefault();
+				setKbdIdx(idx);
+				kbdAct(idx, false);
+			} else if (e.key === "ArrowDown") {
 				e.preventDefault();
 				const next = Math.min((kbdIdx ?? -1) + 1, rowCount - 1);
 				setKbdIdx(next);
@@ -672,7 +679,7 @@ function QuestionDockForm({
 											</span>
 										)}
 									</span>
-									<span>
+									<span className="flex-1">
 										<ToolContentResponse>{opt.label}</ToolContentResponse>
 										{kind !== "quiz" && opt.description && (
 											// Option subtext renders in Source Sans 3 (owner's mockup);
@@ -687,6 +694,7 @@ function QuestionDockForm({
 											</ToolContentResponse>
 										)}
 									</span>
+									{i < 9 && <kbd aria-hidden="true" className="ml-auto text-xs text-muted-foreground/60">{i + 1}</kbd>}
 								</button>
 							);
 						})}
@@ -718,6 +726,7 @@ function QuestionDockForm({
 									{sel.dontKnow && <span className="size-1.5 rounded-full bg-current" />}
 								</span>
 								<span>I don't know</span>
+								{optionCount < 9 && <kbd aria-hidden="true" className="ml-auto text-xs text-muted-foreground/60">{optionCount + 1}</kbd>}
 							</button>
 						)}
 
@@ -749,6 +758,7 @@ function QuestionDockForm({
 										</span>
 									)}
 								</span>
+								{optionCount < 9 && <kbd aria-hidden="true" className="order-last ml-auto text-xs text-muted-foreground/60">{optionCount + 1}</kbd>}
 								<PathInput
 									ref={otherInputRef}
 									singleLine
@@ -889,9 +899,8 @@ function QuestionDockForm({
 
 			{/* The learner's half of the dock — a composer TWIN: a labeled, bordered
 			    field with Submit docked inside, exactly like the chat composer's
-			    send. Select modes get "Your thinking" (Enter makes a newline — it
-			    is for dumping, soon dictated; the button submits); text mode
-			    keeps "Your answer" with Enter-to-submit. */}
+			    send. Select modes get "Your thinking"; text mode keeps "Your answer".
+			    Enter submits and Shift+Enter inserts a newline. */}
 			<form
 				className="border-t border-border/60 p-1.5"
 				onSubmit={(e) => {
