@@ -338,6 +338,9 @@ export function onDataDirChange(listener: (root: string) => void): () => void {
 
 configureDataWriteAccess({ verify: assertDataStoreWritable, mkdir: mkdirDataDirectory });
 
+/** Explicitly downloaded speech models; never packaged with the app. */
+export const DICTATION_MODELS_DIR = path.join(/* turbopackIgnore: true */ DEFAULT_DATA_ROOT, "dictation", "models");
+
 /**
  * Antigravity (Google's `agy` CLI): the managed runtime versions, each
  * account's private agy profile (including its OAuth token file) and the

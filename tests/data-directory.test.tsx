@@ -941,6 +941,7 @@ describe("data directory audit regressions", () => {
 			exports.activate = ctx => { ctx.handle("create-directory", () => ctx.createDataDirectory); };
 		`);
 		const host = await getPluginHost();
+		await host.setCommunityEnabled(true);
 		await host.setEnabled("workspace-test", true);
 		const createDirectory = await host.call("workspace-test", "create-directory") as (...segments: string[]) => string;
 		assert.equal(createDirectory("test-runs"), path.join(target, "plugins", "workspace-test", "data", "test-runs"));

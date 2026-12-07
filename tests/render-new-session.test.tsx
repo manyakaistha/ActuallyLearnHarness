@@ -219,6 +219,7 @@ describe("the practice draft (?mode=practice, 2026-10-04)", () => {
 		assert.deepEqual(body, {
 			title: "drill me",
 			kind: "practice",
+			practiceTarget: 5,
 			graphContext: { propositions: [{ id: "n_1", name: "Parity", statement: "Odd + odd = even." }] },
 		});
 	});
@@ -230,7 +231,7 @@ describe("the practice draft (?mode=practice, 2026-10-04)", () => {
 			return new Response(JSON.stringify({ id: "c11" }), { status: 201 });
 		}) as unknown as typeof fetch;
 		await startDraftSession("free practice", f, "practice", []);
-		assert.deepEqual(body, { title: "free practice", kind: "practice" });
+		assert.deepEqual(body, { title: "free practice", kind: "practice", practiceTarget: 5 });
 	});
 
 	it("startDraftSession carries kind:\"practice\" to the create route", async () => {
@@ -241,7 +242,7 @@ describe("the practice draft (?mode=practice, 2026-10-04)", () => {
 		}) as unknown as typeof fetch;
 		const target = await startDraftSession("the parity chain", f, "practice");
 		assert.equal(target, "/chat/c9");
-		assert.deepEqual(body, { title: "the parity chain", kind: "practice" });
+		assert.deepEqual(body, { title: "the parity chain", kind: "practice", practiceTarget: 5 });
 	});
 
 	it("the teaching default is unchanged — no kind key on the wire", async () => {
