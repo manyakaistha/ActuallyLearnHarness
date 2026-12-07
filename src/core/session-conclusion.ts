@@ -2,6 +2,7 @@ import type { ChatRecord, SessionConclusion } from "./contracts/chat.ts";
 import type { ChatStore } from "./ports.ts";
 import { hasUnresolvedQuestion } from "./native-messages.ts";
 import { emit } from "./events.ts";
+import { derivePlanStatusesLh } from "./contracts/plan.ts";
 
 export type SessionConclusionPreCheck = (record: ChatRecord) => { uncovered: string[] } | null;
 // Next's route bundles share the registration within the server process.
@@ -19,12 +20,23 @@ export function concludeSession(chatStore: ChatStore, chatId: string, by: Sessio
 	if (record.kind && record.kind !== "teach") return { ok: false as const, error: "Only teaching sessions use session conclusion", status: 400 };
 	if (record.conclusion) return { ok: false as const, error: "The session is already concluded. Reopen it before concluding again.", status: 409 };
 	if (by === "teacher" && hasUnresolvedQuestion(record.messages)) return { ok: false as const, error: "A question is still open or unresolved. Resolve it before calling conclude_session.", status: 409 };
-	const ids = new Set(record.tree?.nodes.map(n => n.id) ?? []);
+	const coverage = hooks.__lhConclusionPreCheck?.(record);
+	const ids = new Set([...(record.tree?.nodes.map(n => n.id) ?? []), ...(coverage?.uncovered ?? [])]);
 	const unknown = input.skippedNodeIds?.filter(id => !ids.has(id)) ?? [];
 	if (unknown.length) return { ok: false as const, error: `Unknown node ids: ${unknown.join(", ")}`, status: 400 };
-	const coverage = hooks.__lhConclusionPreCheck?.(record);
-	if (coverage?.uncovered.length) return { ok: false as const, error: `Coverage is incomplete: ${coverage.uncovered.join(", ")}`, uncovered: coverage.uncovered, status: 409 };
-	const conclusion: SessionConclusion = { at: new Date().toISOString(), by, ...(input.summary ? { summary: input.summary } : {}), ...(input.skippedNodeIds?.length ? { skippedNodeIds: [...new Set(input.skippedNodeIds)] } : {}) };
+	const skipped = new Set(input.skippedNodeIds ?? []);
+	const uncovered = coverage?.uncovered.filter(id => ![...skipped].some(skip => skip === id || skip.startsWith(`${id.toLowerCase()}-`))) ?? [];
+	if (by === "teacher" && uncovered.length) return { ok: false as const, error: `Coverage is incomplete: ${uncovered.join(", ")}. Cover these items or ask the learner before skipping them.`, uncovered, status: 409 };
+	// A learner can always stop. Preserve the unvisited plan nodes and the
+	// dossier ids even when the teacher never authored a plan for them.
+	if (by === "learner") {
+		for (const id of uncovered) skipped.add(id);
+		if (record.tree) {
+			const statuses = derivePlanStatusesLh(record.tree, record.messages);
+			for (const node of record.tree.nodes) if (!statuses.visited.has(node.id) && statuses.current !== node.id) skipped.add(node.id);
+		}
+	}
+	const conclusion: SessionConclusion = { at: new Date().toISOString(), by, ...(input.summary ? { summary: input.summary } : {}), ...(skipped.size ? { skippedNodeIds: [...skipped] } : {}) };
 	chatStore.saveConclusion(chatId, conclusion);
 	emit("record-changed", { chatId });
 	emit("chats-changed", {});

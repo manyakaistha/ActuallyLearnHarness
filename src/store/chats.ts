@@ -34,7 +34,7 @@ function chatFile(id: string): string {
  *  phase, busy, pendingQuestion) is already announced by turn-started /
  *  turn-settled, which the sidebar refetches on. Silence here is law,
  *  not oversight. */
-function createChat(title: string, kind?: "practice" | "notes", practiceTarget?: number, notesSource?: import("../core/contracts/chat.ts").SessionNotesSource): ChatRecord {
+function createChat(title: string, kind?: "practice" | "notes", practiceTarget?: number, notesSource?: import("../core/contracts/chat.ts").SessionNotesSource, paper?: ChatRecord["paper"]): ChatRecord {
 	const now = new Date().toISOString();
 	const record: ChatRecord = {
 		id: `chat_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
@@ -42,6 +42,7 @@ function createChat(title: string, kind?: "practice" | "notes", practiceTarget?:
 		createdAt: now,
 		updatedAt: now,
 		messages: [],
+		...(!kind && paper ? { paper } : {}),
 		...(kind === "notes" && notesSource ? { notesSource } : {}),
 		// Practice sessions carry the marker; teach stays ABSENT (absence
 		// reads as teach — pre-practice records never migrate).

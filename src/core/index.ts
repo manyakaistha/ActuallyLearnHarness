@@ -142,3 +142,5 @@ export * from "./handouts.ts";
 export * from "./session-digest.ts";
 
 export * from "./contracts/paper.ts";
+
+export { paperCoverage } from "./paper-coverage.ts";

@@ -1,3 +1,4 @@
+import { readDossier } from "@/src/server";
 import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
 import { slotsConfigured } from "@/src/core";
@@ -27,6 +28,7 @@ export default async function ChatPage({
 			kind={chat.kind ?? "teach"}
 			practiceTarget={chat.practiceTarget}
 			initialConclusion={chat.conclusion}
+			initialPaperDossier={chat.paper ? readDossier(chat.paper.id) : undefined}
 			// Wave D: the record IS native agent history — the client view is
 				// derived app-side (core/view.ts projectView; GET serves the same
 				// native messages).

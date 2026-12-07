@@ -1,3 +1,4 @@
+import { paperTools, type PaperToolSource } from "./tools/paper.ts";
 import { sessionConclusionTool } from "./tools/session-conclusion.ts";
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
@@ -393,6 +394,8 @@ export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStor
 }
 
 export interface TeacherToolContext extends PlanToolContext {
+	/** Narrow dossier operations supplied by the server for paper sessions. */
+	paperSource?: PaperToolSource;
 	/** Job-tool wiring (sub-agent dispatch): the job store + the runner's
 	 *  spawn seam. The composition root injects both. */
 	jobStore: JobStore;
@@ -464,6 +467,7 @@ export function createTeacherTools(
 			show_image: createShowImageTool(ctx),
 			...planTools(ctx),
 			...sessionConclusionTool(ctx),
+			...paperTools(ctx, ctx.paperSource),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
 		},
 		withoutMechanics(enabled),

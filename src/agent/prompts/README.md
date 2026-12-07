@@ -49,3 +49,5 @@ See [architecture](../../../docs/architecture.md#teaching-and-practice) for runt
 - Match tool names and input fields to the actual schemas in `src/agent/tools.ts` and `src/agent/tools/`. Agents share history, not identical toolsets: prober `probe`/`recall` and teacher `quiz`/`explain` deliberately differ. Do not imply a tool is available merely because another phase uses it.
 - Keep always-in-context text concise. Avoid duplicating the base, other fragments, tool schemas or runtime reference documentation.
 - Verify composition/override behavior against `tests/prompt-overrides.test.ts` and the agent-flow tests when changing loader behavior. Prompt assets must remain included in standalone packaging (`scripts/build-server.mjs`).
+
+Paper-stamped teaching sessions append the sorted numeric `paper/` fragments through `paperSegment` and the per-chat context hook; these fragments are conditional, source-only doctrine rather than globally editable prompt overrides. Both phases and token accounting receive this segment. The live dossier outline is separately budgeted.

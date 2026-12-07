@@ -48,6 +48,8 @@ export interface ChatRecord {
 	imageSnapshots?: Record<string, ImageSnapshot>;
 	/** The session's kind; an absent field reads as teach. */
 	kind?: ChatKind;
+	/** An ordinary teaching session grounded in a saved paper. */
+	paper?: { id: string; title: string };
 	/** Provenance for an ordinary notes chat generated from saved sessions. */
 	notesSource?: SessionNotesSource;
 	/** Intended number of practice problems; absent on legacy sessions. */
@@ -323,6 +325,7 @@ export interface ChatSummary {
 	updatedAt: string;
 	/** Normalized kind (absent record field reads as teach). */
 	kind: ChatKind;
+	paper?: ChatRecord["paper"];
 	notesSource?: SessionNotesSource;
 	messageCount: number;
 	/** Transcript-derived phase: probe ends at successful probe_done completion;

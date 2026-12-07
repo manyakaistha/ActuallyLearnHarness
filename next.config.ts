@@ -91,6 +91,7 @@ const nextConfig: NextConfig = {
 			// from disk per ask — a directory no agent-composition read names.
 			"src/agent/prompts/side-chat/*.md",
 			"src/agent/prompts/paper-dossier/*.md",
+			"src/agent/prompts/paper/*.md",
 			"src/agent/image-processing/*.mjs",
 			"src/agent/image-processing/LICENSE",
 			"node_modules/@silvia-odwyer/photon-node/**/*",

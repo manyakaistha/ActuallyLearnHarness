@@ -25,3 +25,26 @@ Deterministic lint checks indexed figure/table/equation coverage, citation page 
 Progress is available in `GET /api/activity` under `papers` (`paperId`, `phase`, `startedAt`). The existing event bus emits `papers-changed` with `paperId`/`phase` and `activity-changed`; clients should refetch authoritative records after events and on reconnect. No source access policy is widened to let the PDF reader read the stored copy: it receives a narrow single-file grant for that app-owned PDF.
 
 OCR, figure-region crops and an embedded PDF viewer are outside v1. When extraction or model reading is incomplete, the copied PDF, Markdown and page images remain available for a degraded teaching path.
+
+## Teaching a paper
+
+`POST /api/chats` accepts `{ "paper": { "id": "<16 hex characters>" } }` for a teaching session. The route validates the id and stored dossier. It stamps `ChatRecord.paper` with the canonical title. Practice and notes sessions reject this field. Existing teaching chats remain compatible.
+
+Each prober and teacher turn receives the paper doctrine, current dossier status, a bounded item outline, and coverage counts. Token estimates include the same segment. The prober assesses P* prerequisites and asks whether the learner wants to understand, reproduce, or critique the paper. It never probes knowledge of the paper itself. While the dossier builds, the prober stays with prerequisites.
+
+The teacher plans a dependency DAG in generative order. Missing prerequisites precede the gap and insight. Each method component has a node paired with its equations. Objective, training, mechanism, experiments, ablations, limitations, and counterfactuals lead to a teach-back sink. Each dossier-backed node id starts with the item's lowercase id and a hyphen, such as `m2-attention-scores`.
+
+Teaching asks for predictions before reveals. Equation walkthroughs cover symbols, a toy calculation, shape or units, and a limiting case. The learner then solves the next instance. Figure and ablation predictions, component-removal questions, falsifiers, and interleaved retrieval test the mechanism. Prerequisite gaps trigger a `plan_init` rewrite. Free recall is preferred when enabled. The learner's configured question mechanic remains in effect. Explanations cite physical pages, label inferences, retrieve paper numbers, and use `research` for outside facts.
+
+Paper teachers have four additional tools:
+
+- `paper_outline()` returns the dossier status, problem, insight, notices, and compact item outline.
+- `paper_item({id})` returns a complete item with its page and quote when present. Unknown ids fail.
+- `paper_section({page})` or `paper_section({heading})` returns bounded Markdown.
+- `paper_figure({id})` or `paper_figure({page})` displays a persisted page through the existing image card and snapshot endpoint. An optional `caption` labels the card. The teacher receives a resized image of at most 180 KiB.
+
+The page and section tools accept selectors rather than paths. Canonical containment rejects symlinks outside the dossier. The server supplies narrow paper operations to the agent tools. Learner file-access settings remain unchanged.
+
+`paperCoverage(tree, messages, dossier)` counts tagged `quiz` and `explain` calls. Historical tags survive plan rewrites. Required items are main claims, components, experiments, and stated limitations. All dossier experiments count because the schema has one headline evidence list. Each tag must start with the item's lowercase id and a hyphen. Coverage measures contact rather than mastery. The paper progress ring shows touched items out of required items. A conclusion gives 100% and preserves skipped items.
+
+The conclusion pre-check returns uncovered ids. Teacher `conclude_session` refuses until each item is touched or skipped with the learner's agreement. A skip can name an uncovered dossier id or its prefixed plan node. Learner `POST /api/chats/:id/conclude`, used by the UI and `/end`, bypasses coverage refusal. It records remaining dossier items and untouched plan nodes as skipped. Running turns and compaction still block the mutation. Incomplete dossiers retain their status instead of claiming missing material was verified.

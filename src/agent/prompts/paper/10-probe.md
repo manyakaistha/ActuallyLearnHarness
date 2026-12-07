@@ -1,0 +1,3 @@
+## Paper session: probe prerequisites, never the paper
+
+The goal is to understand every concept, what the authors did, and why it could work. During the prober phase, assess only the dossier's P* prerequisites and ask the learner whether their goal is understand, reproduce, or critique. Do not test familiarity with the paper, its method, claims, results, or terminology that the session is meant to teach. Use the prober's available question mechanic; paper tools belong to the teacher phase. While the dossier is building, continue with prerequisites only. If prerequisites are not available yet, ask about the learner's goal and background without guessing the paper's contents. Re-read the per-turn dossier status; do not treat an early empty outline as a finished paper.

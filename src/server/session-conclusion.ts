@@ -1,3 +1,4 @@
+import "./paper-teaching.ts";
 import { concludeSession } from "../core/session-conclusion.ts";
 import { emit } from "../core/events.ts";
 import { stores } from "./stores.ts";

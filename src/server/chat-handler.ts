@@ -1,3 +1,4 @@
+import { paperSegment, paperToolSourceFor } from "./paper-teaching.ts";
 import { beginDataActivity, dataMigrationInProgress } from "../store/data-write-gate.ts";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
@@ -205,7 +206,7 @@ setJobRespawn((jobId) => void jobRunner.runJob(jobId));
 setFileAccessPolicy(fileAccessPolicy);
 
 const courseSegmentFor = (chatId: string): string | null =>
-	coursePromptSegmentForSource(stores.courseStore.read(), chatId);
+	[coursePromptSegmentForSource(stores.courseStore.read(), chatId), paperSegment(stores.chatStore.getChat(chatId))].filter(Boolean).join("\n\n") || null;
 
 const courseScopeFor = (chatId: string) => () =>
 	resolveCourseGraphContext(stores.courseStore.read(), chatId);
@@ -820,6 +821,7 @@ async function startChatInput(
 						chatStore: stores.chatStore,
 						jobStore: stores.jobStore,
 						spawn: (job, input) => void jobRunner.runJob(job.id, input),
+						paperSource: paperToolSourceFor(record),
 						// The registry drop's signal (2026-09-20): no live engine
 						// = no research tool in the teacher's registry.
 						searchAvailable,
