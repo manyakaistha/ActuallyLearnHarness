@@ -180,6 +180,37 @@ test("learner-side conclusion bypasses coverage refusal and records uncovered id
 	assert.deepEqual(saved.messages, before);
 });
 
+test("degraded teaching on a failed dossier tracks plan progress, and touched paper items stay covered across skipped sub-nodes", async () => {
+	const failedDossier = { ...fixtureDossier(), claims: [], components: [], experiments: [], limitations: [], status: "failed" as const, notices: ["All passes failed"] };
+	const fallbackTree = { version: 1, nodes: [{ id: "overview", title: "Overview" }, { id: "mechanism", title: "Mechanism" }], edges: [{ from: "overview", to: "mechanism" }] };
+	const fallbackProgress = sessionProgress("teach", fallbackTree, projectView([...answered("ov", "overview"), ...answered("me", "mechanism")]), false, undefined, undefined, failedDossier);
+	assert.equal(fallbackProgress.total, 2);
+	assert.equal(fallbackProgress.covered, 1);
+	assert.equal(fallbackProgress.percent, 50);
+
+	const chat = await newChat();
+	const splitTree = {
+		version: 1,
+		nodes: [
+			{ id: "c1-mechanism", title: "C1" },
+			{ id: "m1-part-a", title: "M1a" },
+			{ id: "m1-part-b", title: "M1b" },
+			{ id: "e1-mechanism", title: "E1" },
+			{ id: "l1-mechanism", title: "L1" },
+		],
+		edges: [],
+	};
+	chatStore.saveTree(chat.id, splitTree);
+	chatStore.saveMessages(chat.id, answered("m", "m1-part-a"));
+	const response = await conclude(new Request("http://test/conclude", { method: "POST", body: "{}" }), { params: Promise.resolve({ id: chat.id }) });
+	assert.equal(response.status, 200);
+	const saved = chatStore.getChat(chat.id)!;
+	const progress = sessionProgress("teach", splitTree, projectView(saved.messages), false, undefined, saved.conclusion, fixtureDossier());
+	assert.equal(progress.sections.find(s => s.id === "M1")?.state, "covered");
+	assert.equal(progress.covered, 1);
+	assert.equal(progress.percent, 100);
+});
+
 test("faux-provider paper session: real route, prompt, tools, early refusal, tagged checks, stored conclusion and 100%", async () => {
 	const chat = await newChat();
 	chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });

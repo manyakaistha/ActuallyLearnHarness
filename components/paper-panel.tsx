@@ -89,6 +89,7 @@ export function PaperPanel({
 			const dossier = parseDossier(raw.dossier);
 			setData({ paper: raw.paper, dossier, index: raw.index ?? null });
 			setLoadError("");
+			setPageError(false);
 		} catch (err) {
 			setLoadError(err instanceof Error ? err.message : String(err));
 		} finally {
@@ -151,6 +152,7 @@ export function PaperPanel({
 
 	const jumpToPage = (targetPage: number) => {
 		const bounded = Math.max(1, Math.min(pageCount, targetPage));
+		setPageError(false);
 		setPage(bounded);
 	};
 

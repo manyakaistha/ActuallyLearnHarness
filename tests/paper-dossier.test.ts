@@ -249,6 +249,56 @@ test("imported source resolution refuses arbitrary paths, enforces course scope 
 	assert.deepEqual((await paperInput(req({ sourceId: "src_paperfixture" }))).bytes, fixture);
 });
 
+test("paperPage refuses symlinks escaping the paper directory", async () => {
+	const job = addPaper(tinyPdf([page(" symlink")]), { runPass: stub });
+	const result = await job.completion;
+	assert.equal(result.status, "ready");
+	const dir = paperDirectory(job.paper.id);
+	const outside = path.join(root, "outside-secret.png");
+	fs.writeFileSync(outside, Buffer.from("secret-bytes"));
+	const indexPath = path.join(dir, "index.json");
+	const index = JSON.parse(fs.readFileSync(indexPath, "utf8")) as { pageCount: number };
+	fs.writeFileSync(indexPath, JSON.stringify({ ...index, pageCount: 2 }));
+	const link = path.join(dir, "pages/p-002.png");
+	fs.symlinkSync(outside, link);
+	try {
+		await assert.rejects(getPage(new Request("http://localhost"), params({ id: job.paper.id, n: "2" })), /escapes the dossier/);
+	} finally {
+		fs.unlinkSync(link);
+	}
+});
+
+test("course-folder PDFs resolve through paperInput by both path and sourceId", async () => {
+	const { stores } = await import("../src/server/stores.ts");
+	const { courseFileSourceId } = await import("../src/server/course-sources.ts");
+	const courseDir = path.join(root, "ml-course");
+	fs.mkdirSync(courseDir, { recursive: true });
+	const absPdf = path.join(courseDir, "lecture.pdf");
+	fs.writeFileSync(absPdf, fixture);
+	const sourceId = courseFileSourceId(absPdf);
+	const courseId = "crs_ml_paper";
+	const prevCourses = stores.courseStore.read();
+	stores.graphStore.upsertSource({ id: sourceId, filePath: "ml-course/lecture.pdf", importedAt: new Date().toISOString(), extractions: [] });
+	stores.courseStore.write({
+		...prevCourses,
+		courses: [...prevCourses.courses, { id: courseId, name: "ML", createdAt: new Date().toISOString(), includes: [], folders: [{ id: "fld_ml", path: courseDir, addedAt: new Date().toISOString() }] }],
+		membership: { ...prevCourses.membership, [sourceId]: courseId },
+		folderFiles: {
+			...prevCourses.folderFiles,
+			[absPdf]: { courseId, folderId: "fld_ml", sourceId, sha256: "abc", extractedAt: new Date().toISOString() },
+		},
+	});
+	const req = (body: unknown) => new Request("http://localhost/api/papers", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+	try {
+		assert.deepEqual((await paperInput(req({ path: absPdf, courseId }))).bytes, fixture);
+		assert.deepEqual((await paperInput(req({ sourceId, courseId }))).bytes, fixture);
+		assert.deepEqual((await paperInput(req({ path: absPdf }))).bytes, fixture);
+		await assert.rejects(paperInput(req({ sourceId, courseId: "crs_other" })), /outside this course/);
+	} finally {
+		stores.courseStore.write(prevCourses);
+	}
+});
+
 test("model stage: a failed request is resent, and results on a table page need the page viewed", async () => {
 	const { createFauxCore, fauxAssistantMessage, fauxToolCall } = await import("@earendil-works/pi-ai");
 	const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
