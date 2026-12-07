@@ -148,7 +148,8 @@ function checkResultPage(id: string, text: string, page: number, ctx: CheckConte
 /** The text layer drops superscripts, so 10^19 extracts as "1019" and passes
  *  the number check while reading as a different quantity. */
 function checkExponents(id: string, text: string): string[] {
-	const flat = /[·×⋅]\s*10\d{1,2}(?![\d^])/.exec(text);
+	// "2.3 · 1019" or a table's "28×106", but not sizes such as 1024×1024 or 5×100.
+	const flat = /(?:(?<![\d.×]\s?)\d(?:\.\d+)?\s*[·×⋅]\s*10[1-9]\d?|\d+\s*×\s*10[3-9])(?![\d^.])/.exec(text);
 	return flat ? [`Flattened power of ten "${flat[0]}" in ${id}: write it as 10^N`] : [];
 }
 /** Result clauses that carry the same decimals: sometimes two rows really tie,

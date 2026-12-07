@@ -166,7 +166,13 @@ test("flattened powers of ten are flagged, and repeated result rows are listed f
 	const index = buildPaperIndex([textPage("Cost 2.3 · 1019 FLOPs. 5.75 24.5")]);
 	const d = complete(); d.figures = []; d.equations = []; d.components[0]!.equations = []; d.claims[0]!.text = "x";
 	d.experiments[0]!.headlineNumbers = "cost 2.3 · 1019 FLOPs";
-	assert.deepEqual(lintDossier(d, index, markdown), ['Flattened power of ten "· 1019" in E1: write it as 10^N']);
+	assert.deepEqual(lintDossier(d, index, markdown), ['Flattened power of ten "2.3 · 1019" in E1: write it as 10^N']);
+	d.experiments[0]!.headlineNumbers = "28×106 parameters";
+	assert.match(lintDossier(d, index, "--- Page 1 ---\n\n28 106").join(), /Flattened power of ten "28×106"/);
+	for (const size of ["1024×1024 images", "7×7×1024 features", "5 × 100 runs"]) {
+		d.experiments[0]!.headlineNumbers = size;
+		assert.deepEqual(lintDossier(d, index, "--- Page 1 ---\n\n1024 7 5 100"), [], size);
+	}
 	d.experiments[0]!.headlineNumbers = "cost 2.3 · 10^19 FLOPs";
 	assert.deepEqual(lintDossier(d, index, "--- Page 1 ---\n\n2.3 10 19"), []);
 	const row = (id: string, effect: string) => ({ id, removed: "x", effect, mechanism: "y", page: 1 });
