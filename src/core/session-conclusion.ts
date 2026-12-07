@@ -2,6 +2,7 @@ import type { ChatRecord, SessionConclusion } from "./contracts/chat.ts";
 import type { ChatStore } from "./ports.ts";
 import { hasUnresolvedQuestion } from "./native-messages.ts";
 import { emit } from "./events.ts";
+import { planKey } from "./contracts/plan.ts";
 
 export type SessionConclusionPreCheck = (record: ChatRecord) => { uncovered: string[] } | null;
 // Next's route bundles share the registration within the server process.
@@ -24,7 +25,7 @@ export function concludeSession(chatStore: ChatStore, chatId: string, by: Sessio
 	if (unknown.length) return { ok: false as const, error: `Unknown node ids: ${unknown.join(", ")}`, status: 400 };
 	const coverage = hooks.__lhConclusionPreCheck?.(record);
 	if (coverage?.uncovered.length) return { ok: false as const, error: `Coverage is incomplete: ${coverage.uncovered.join(", ")}`, uncovered: coverage.uncovered, status: 409 };
-	const conclusion: SessionConclusion = { at: new Date().toISOString(), by, ...(input.summary ? { summary: input.summary } : {}), ...(input.skippedNodeIds?.length ? { skippedNodeIds: [...new Set(input.skippedNodeIds)] } : {}) };
+	const conclusion: SessionConclusion = { at: new Date().toISOString(), by, ...(input.summary ? { summary: input.summary } : {}), planKey: planKey(record.tree), ...(input.skippedNodeIds?.length ? { skippedNodeIds: [...new Set(input.skippedNodeIds)] } : {}) };
 	chatStore.saveConclusion(chatId, conclusion);
 	emit("record-changed", { chatId });
 	emit("chats-changed", {});

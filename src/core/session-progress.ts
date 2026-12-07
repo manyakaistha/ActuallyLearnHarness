@@ -1,5 +1,5 @@
 import type { SessionConclusion } from "./contracts/chat.ts";
-import { derivePlanStatuses, type PlanTree } from "./contracts/plan.ts";
+import { conclusionAppliesTo, derivePlanStatuses, type PlanTree } from "./contracts/plan.ts";
 import type { LhViewMessage } from "./view.ts";
 import { posedPluginQuestionOfPart } from "./tool-parts.ts";
 
@@ -66,6 +66,7 @@ export function sessionProgress(kind: string | undefined, tree: PlanTree | null 
 		while (sections.length < total) sections.push({ id: `remaining-${sections.length + 1}`, title: `Problem ${sections.length + 1}`, state: "remaining" });
 		return { label: total ? `${covered} / ${total} problems completed${settled > covered ? ` · ${settled - covered} skipped` : ""}` : "Preparing practice…", covered, total, percent: total ? Math.min(100, Math.round(settled / total * 100)) : undefined, sections };
 	}
+	if (!conclusionAppliesTo(tree, conclusion)) conclusion = undefined;
 	if (!tree?.nodes.length && conclusion) return { label: "Session complete", covered: 0, total: 0, percent: 100, sections: [] };
 	if (!tree?.nodes.length) return { label: "Planning topics…", covered: 0, total: 0, sections: [] };
 	const statuses = derivePlanStatuses(tree, messages, conclusion);

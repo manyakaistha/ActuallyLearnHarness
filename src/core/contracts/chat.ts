@@ -24,6 +24,9 @@ export interface SessionConclusion {
 	by: "teacher" | "learner";
 	summary?: string;
 	skippedNodeIds?: string[];
+	/** Identity of the plan this conclusion was made against (see planKey). A
+	 *  conclusion whose key no longer matches the tree is stale and ignored. */
+	planKey?: string;
 }
 
 export type HandoutTemplate = "revision" | "mistakes" | "session" | "cheatsheet";

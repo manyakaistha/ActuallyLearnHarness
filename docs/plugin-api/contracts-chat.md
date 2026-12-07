@@ -696,6 +696,7 @@ export interface SessionConclusion {
     by: "teacher" | "learner";
     summary?: string;
     skippedNodeIds?: string[];
+    planKey?: string;
 }
 ```
 
@@ -705,6 +706,7 @@ export interface SessionConclusion {
 - [by](#sessionconclusion-by)
 - [summary](#sessionconclusion-summary)
 - [skippedNodeIds](#sessionconclusion-skippednodeids)
+- [planKey](#sessionconclusion-plankey)
 
 ### SessionConclusion at
 
@@ -728,6 +730,15 @@ summary?: string;
 
 ```ts
 skippedNodeIds?: string[];
+```
+
+### SessionConclusion planKey
+
+Identity of the plan this conclusion was made against (see planKey). A
+conclusion whose key no longer matches the tree is stale and ignored.
+
+```ts
+planKey?: string;
 ```
 
 ## SessionNotesSource

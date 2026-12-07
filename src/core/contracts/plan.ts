@@ -83,8 +83,20 @@ export function derivedNodeStatus(statuses: DerivedPlanStatuses, nodeId: string)
 	return "upcoming";
 }
 
+/** Stable identity of a plan: its node ids. A rewrite that changes the topic
+ *  set yields a new key; "" means no plan yet. */
+export function planKey(tree: PlanTree | null | undefined): string {
+	return (tree?.nodes ?? []).map((n) => n.id).sort().join("|");
+}
+
+/** A conclusion is bound to the plan it was made against. Conclusions saved
+ *  before binding existed carry no key and keep applying. */
+export function conclusionAppliesTo(tree: PlanTree | null | undefined, conclusion: SessionConclusion | undefined): conclusion is SessionConclusion {
+	return !!conclusion && (conclusion.planKey === undefined || conclusion.planKey === planKey(tree));
+}
+
 export function derivePlanStatuses(tree: PlanTree, messages: readonly PartsCarrier[], conclusion?: SessionConclusion): DerivedPlanStatuses {
-	if (conclusion) return concludedStatuses(tree, conclusion);
+	if (conclusionAppliesTo(tree, conclusion)) return concludedStatuses(tree, conclusion);
 	const ids = new Set(tree.nodes.map((n) => n.id));
 	const runs: string[] = []; // distinct tagged nodes in call order, CONSECUTIVE
 	// duplicates collapsed (several checks on one node = one stay on it)
@@ -138,7 +150,7 @@ import { readPluginQuestionMessageAnnotation } from "../plugin-questions.ts";
 /** The same derivation over the NATIVE record: quiz CALLS only (any state —
  *  a dangling call still moves position; results feed nothing). */
 export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessage[], conclusion?: SessionConclusion): DerivedPlanStatuses {
-	if (conclusion) return concludedStatuses(tree, conclusion);
+	if (conclusionAppliesTo(tree, conclusion)) return concludedStatuses(tree, conclusion);
 	const ids = new Set(tree.nodes.map((n) => n.id));
 	const runs: string[] = [];
 	for (const m of messages) {

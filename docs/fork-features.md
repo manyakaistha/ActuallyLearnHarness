@@ -21,6 +21,7 @@ Generate a new `notes` session from existing sessions without recursively includ
 - **Scopes:** **This session**, **Choose sessions** (optionally filtered by subject), or **Entire subject (course)**.
 - **Templates:** **Revision handout**, **Mistakes & focus areas**, **Session notes**, and **Cheat sheet**, with density options (**Cheat Sheet**, **Structured Summary**, **Exam Cram**).
 - **Where to open and list:** Select **Make handout** from the session header, the sidebar session row menu, the **Session complete** controls, or `/handout` in the composer. Open **Notes & handouts** at the bottom of the sessions sidebar to view existing notes and handouts (filtered by the active course) or create a new one.
+- **Generation:** the request returns as soon as the notes session exists; the session streams the handout. A long session is never refused: the evidence is trimmed in a fixed order (teacher prose, explanations and thinking, then correct answers last-first) and every wrong and don't-know answer is kept. The handout states what was trimmed. If generation fails to start, nothing is left behind; if the model fails mid-way, the notes session stays and **Retry** continues it in place.
 
 ## Number keys 1–9
 

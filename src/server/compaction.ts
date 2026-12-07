@@ -238,7 +238,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 
 		prompt = buildCompactionPrompt({
 			spanText: fullSpan,
-			planTreeText: planTreeToText(record.tree, messages, record.conclusion),
+			planTreeText: planTreeToText(record.tree, messages),
 			kind: deps.kind,
 		});
 	} catch (err) {
