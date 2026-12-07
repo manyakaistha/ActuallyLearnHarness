@@ -1651,7 +1651,7 @@ export function Chat({
 
 	const slashCommands = useSlashCommands({
 		chatId, title: titleText, courseId: coursesContext.membership[chatId] ?? null,
-		context: { kind, busy, hasPlan, hasPendingQuestion: !!pending || !!pendingPlugin, nextReady, retryable, isNotes: kind === "notes", canSend: sendAllowed, coursesLoaded: coursesContext.loaded, hasSideContext: !!sideThread.currentSegmentId },
+		context: { kind, busy, hasPlan, hasPendingQuestion: !!pending || !!pendingPlugin, nextReady, retryable, concluded: !!conclusion, isNotes: kind === "notes", canSend: sendAllowed, coursesLoaded: coursesContext.loaded, hasSideContext: !!sideThread.currentSegmentId && !sideThread.currentSegmentId.startsWith("c_") },
 		send, text: text => prepareText(text), plan: () => setPlanOpen(true),
 		hint: toggleQuestionThread,
 		side: question => {

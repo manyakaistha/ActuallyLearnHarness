@@ -22,7 +22,7 @@ Commands unavailable in the current session are hidden. Typing an unavailable co
 | `/export` | Download the session as Markdown. Available for every session kind. |
 | `/side [question]` | Open the current teaching segment's side conversation. A supplied question becomes its editable draft. |
 | `/model` | Open the existing model picker. |
-| `/think <level>` | Set this session's thinking level. Levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`. The settings route clamps levels to the selected model's support. |
+| `/think <level>` | Set this session's thinking level. Levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. The settings route clamps levels to the selected model's support. |
 | `/rename <title>` | Rename this session. |
 | `/new` | Open the new-session page. |
 | `/stop` | Stop the current turn. Available while a turn is running. |

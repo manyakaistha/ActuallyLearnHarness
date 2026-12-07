@@ -29,6 +29,11 @@ test("availability follows session state without blocking navigation commands", 
  assert.ok(!filterSlashCommands("/", { ...context, kind: "notes", isNotes: true }).some(c => c.name === "next"));
  assert.ok(!filterSlashCommands("/", { ...context, coursesLoaded: false }).some(c => c.name === "notes"));
  assert.ok(!filterSlashCommands("/", { ...context, canSend: false }).some(c => c.name === "skip"));
+ assert.ok(filterSlashCommands("/", { ...context, canSend: false }).some(c => c.name === "help"));
+ assert.ok(filterSlashCommands("/", context).some(c => c.name === "end"));
+ assert.ok(!filterSlashCommands("/", { ...context, kind: "practice" }).some(c => c.name === "end"));
+ assert.ok(!filterSlashCommands("/", { ...context, kind: "notes", isNotes: true }).some(c => c.name === "end"));
+ assert.ok(!filterSlashCommands("/", { ...context, concluded: true }).some(c => c.name === "end"));
  assert.deepEqual(parseSlashCommand("/EXPLAIN multiple\nlines")?.args, "multiple\nlines");
  assert.deepEqual(filterSlashCommands("/plan ", context), []);
 });

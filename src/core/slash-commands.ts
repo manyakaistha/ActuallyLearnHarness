@@ -33,7 +33,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
  row("example", "", "Ask for a worked example", "Learn", idle),
  row("quiz", "[topic]", "Ask for a quiz", "Learn", idle),
  row("recap", "", "Recap what we have covered", "Learn", idle),
- row("end", "", "Conclude this session", "Session", idle),
+ row("end", "", "Conclude this session", "Session", c => idle(c) && c.kind === "teach"),
  row("handout", "", "Open a handout", "Session"),
  row("notes", "", "Start Quick Notes in this course", "Session", c => c.coursesLoaded !== false),
  row("practice", "", "Start practice in this course", "Session", c => c.coursesLoaded !== false),

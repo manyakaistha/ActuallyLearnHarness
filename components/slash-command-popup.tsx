@@ -13,6 +13,9 @@ export function useSlashSuggestions(value: string, onChange: (text: string) => v
 	const controller = useOptionalInteractionLayers();
 	const [dismissed, setDismissed] = useState<string | null>(null);
 	const [selection, setSelection] = useState({ query: "", index: 0 });
+	useEffect(() => {
+		if (dismissed !== null && !value.startsWith(dismissed)) setDismissed(null);
+	}, [value, dismissed]);
 	const commands = binding && dismissed !== value ? filterSlashCommands(value, binding.context) : [];
 	const index = selection.query === value ? Math.min(selection.index, commands.length - 1) : 0;
 	const open = commands.length > 0;
@@ -20,8 +23,9 @@ export function useSlashSuggestions(value: string, onChange: (text: string) => v
 	const choose = (command: SlashCommand, complete = false) => {
 		// Argument commands complete first; a second Enter goes through submit.
 		if (complete || command.argsHint) {
-			onChange(`/${command.name}${command.argsHint ? " " : ""}`);
-			setDismissed(`/${command.name}`);
+			const next = `/${command.name}${command.argsHint ? " " : ""}`;
+			onChange(next);
+			setDismissed(next);
 		} else {
 			close();
 			binding!.submit(`/${command.name}`);
@@ -60,7 +64,7 @@ export function SlashCommandPopup({ suggestions, anchorRef }: { suggestions: Ret
 		if (!suggestions.open) return;
 		const outside = (event: PointerEvent) => {
 			const target = event.target as Node;
-			if (!anchorRef.current?.contains(target) && !document.getElementById(suggestions.id)?.contains(target)) suggestions.close();
+			if (!anchorRef.current?.contains(target) && !document.getElementById(suggestions.id)?.contains(target) && !(target instanceof Element && target.closest('[data-testid="slash-command-popup"]'))) suggestions.close();
 		};
 		document.addEventListener("pointerdown", outside);
 		return () => document.removeEventListener("pointerdown", outside);

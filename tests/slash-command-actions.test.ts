@@ -47,6 +47,12 @@ test("practice next is a next input, pending-question hint opens the nudge", () 
 	assert.deepEqual(q.calls, [{ action: "hint", args: [] }]);
 	runSlashCommand("/next", q.actions);
 	assert.equal(q.calls[1]!.action, "notice");
+	for (const overrides of [{ kind: "practice" as const }, { kind: "notes" as const }, { concluded: true }]) {
+		const nonTeach = fixture(overrides);
+		runSlashCommand("/end", nonTeach.actions);
+		assert.equal(nonTeach.calls.length, 1);
+		assert.equal(nonTeach.calls[0]!.action, "notice");
+	}
 });
 test("missing required arguments produce a hint rather than an action", () => {
 	for (const command of ["/rename", "/think"]) {

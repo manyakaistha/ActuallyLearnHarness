@@ -7,7 +7,7 @@ import { SlashCommandPopup, useSlashSuggestions, type SlashBinding } from "./sla
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { isInputShortcutScopeEligible, isInteractionScopeEligible } from "./plugin-input-focus";
 
 /**
  * The chat composer — content row ONLY (the persistent rounded shell lives in
@@ -164,7 +164,7 @@ export function Composer({
 	const controller = useOptionalInteractionLayers();
 	const suggestions = useSlashSuggestions(value, onChange, slashCommands);
 	const act = () => {
-		if (slashCommands && value.startsWith("/") && (!controller || controller.isElementEligible(editorRef.current) || controller.isPopupOrigin(editorRef.current))) {
+		if (slashCommands && value.startsWith("/") && isInputShortcutScopeEligible(editorRef.current, controller)) {
 			suggestions.close();
 			slashCommands.submit(value);
 			return;

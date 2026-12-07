@@ -35,7 +35,11 @@ export function useSlashCommands(options: Options) {
 			...current, notice: setNotice, event,
 			text: async text => {
 				const accepted = await current.text(text);
-				if (accepted === false) current.restore(pending.text);
+				if (accepted === false) { current.restore(pending.text); return; }
+				if (!parseSlashCommand(pending.text) && !pending.text.startsWith("//") && !unknownHinted.current) {
+					unknownHinted.current = true;
+					setNotice("Unknown slash command sent as text. Use /help to see commands, or // to send a literal /.");
+				}
 			},
 			progress: () => event("lh:session-progress-open", { chatId: current.chatId }),
 			start: async kind => {
@@ -51,12 +55,14 @@ export function useSlashCommands(options: Options) {
 				link.click();
 			},
 			think: async level => {
-				if (!["off", "minimal", "low", "medium", "high", "xhigh"].includes(level)) { setNotice("Unknown thinking level. Use off, minimal, low, medium, high, or xhigh."); return; }
+				const normalized = level.trim().toLowerCase();
+				if (!["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(normalized)) { setNotice("Unknown thinking level. Use off, minimal, low, medium, high, xhigh, or max."); return; }
 				try {
-					const record = await fetch(`/api/chats/${current.chatId}`);
+					const encodedId = encodeURIComponent(current.chatId);
+					const record = await fetch(`/api/chats/${encodedId}`);
 					if (!record.ok) throw new Error();
 					const body = await record.json() as { settings?: ChatSettings };
-					const response = await fetch(`/api/chats/${current.chatId}/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body.settings, thinkingLevel: level }) });
+					const response = await fetch(`/api/chats/${encodedId}/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body.settings, thinkingLevel: normalized }) });
 					if (!response.ok) throw new Error();
 					const stored = await response.json() as { settings: ChatSettings };
 					notifySettingsSaved("models");
@@ -64,20 +70,16 @@ export function useSlashCommands(options: Options) {
 				} catch { setNotice("Could not set the thinking level. Try again."); }
 			},
 			newSession: () => current.navigate("/chat/new"),
-			find: text => event("lh:kbd-find", { text }),
+			find: text => event("lh:kbd-find", text ? { text } : undefined),
 			course: () => event("lh:course-picker-open"),
 			model: () => event("lh:kbd-open-model-picker"),
 			shortcuts: () => event("lh:kbd-cheat-sheet"),
 			help: () => setHelp(true),
 		};
-		if (!runSlashCommand(pending.text, actions)) actions.text(slashLiteral(pending.text));
+		if (!runSlashCommand(pending.text, actions)) void actions.text(slashLiteral(pending.text));
 	}, [pending]);
 	const submit = (text: string) => {
 		if (!text.startsWith("/")) return false;
-		if (!parseSlashCommand(text) && !text.startsWith("//") && !unknownHinted.current) {
-			unknownHinted.current = true;
-			setNotice("Unknown slash command sent as text. Use /help to see commands, or // to send a literal /.");
-		}
 		options.clear();
 		setPending({ text });
 		return true;
