@@ -76,3 +76,7 @@ export { customProviderGet, customProviderMutation } from "./custom-provider-htt
 export * from "./data-directory.ts";
 
 export { getMcpConfigSnippets } from "./mcp-config.ts";
+
+export { addPaper, paperActivities } from "./paper-dossier.ts";
+export { listPapers, readDossier, readPaperIndex, paperEntry } from "../store/papers.ts";
+export { paperInput, paperPage, PaperInputError } from "./papers.ts";
