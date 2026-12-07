@@ -57,11 +57,16 @@ Syncs chats, graph ledgers, managed course files, settings, themes, prompt overr
 
 See [sync learning data with GitHub](data-sync.md).
 
-## Research paper mode (in development)
+## Research paper mode
 
-Research paper mode is in development. It will add a paper-stamped teaching flow with a structured paper dossier, page/figure grounding, and claim/method coverage checks.
+Study a research paper so you understand what was done and why it works. Start one from **New session → Paper** (pick a saved paper, upload a PDF, or paste an arXiv link) or with **Study this paper** on an imported PDF source.
 
-See the [research paper mode design](fork-plan/research-mode.md).
+- The app first reads the paper into a dossier: problem, key insight, claims, method components, equations with symbol tables, figures, experiments, ablations, limitations and prerequisites, each tied to a page. Its status is `ready`, `partial` or `failed`; `ready` does not certify every interpretation.
+- The teacher checks your prerequisites, then teaches in dependency order with predictions before reveals, equation walkthroughs and figure walkthroughs grounded in the paper's pages.
+- A paper session can only end once its main claims, method components, experiments and stated limitations are covered or explicitly skipped with your agreement.
+- The **Paper** chip opens a read-only panel (Outline, Figures, Equations, Claims with ticks for covered items, and a page viewer).
+
+Details: [research mode reference](research-mode.md). See the [research paper mode design](fork-plan/research-mode.md).
 
 ## Pre-existing fork features
 
