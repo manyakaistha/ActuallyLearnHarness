@@ -49,15 +49,34 @@ function session(id: string, notesOnly = false): ChatRecord {
 	return record;
 }
 
-function sessions() {
-	if (!fs.existsSync(PATHS.chats)) return [];
-	return fs.readdirSync(PATHS.chats).filter(file => /^[A-Za-z0-9_-]+\.json$/.test(file) && !forbiddenName(file))
-		.flatMap(file => { try { return [session(file.slice(0, -5))]; } catch { return []; } })
-		.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+/** Sorting, date filters and summaries read these fields; a record without them cannot be listed. */
+function listable(chat: ChatRecord): ChatRecord {
+	if (typeof chat.id !== "string" || typeof chat.title !== "string" || typeof chat.createdAt !== "string" || typeof chat.updatedAt !== "string") {
+		throw new Error("Session not listable");
+	}
+	return chat;
+}
+
+/** Each chat file is isolated, as the app's own chat listing isolates its records. Unreadable or unlistable files are reported by id in `skipped`. */
+function sessions(): { sessions: ChatRecord[]; skipped: string[] } {
+	if (!fs.existsSync(PATHS.chats)) return { sessions: [], skipped: [] };
+	const listed: ChatRecord[] = [], skipped: string[] = [];
+	for (const file of fs.readdirSync(PATHS.chats)) {
+		if (!/^[A-Za-z0-9_-]+\.json$/.test(file) || forbiddenName(file)) continue;
+		const id = file.slice(0, -5);
+		try { listed.push(listable(session(id))); } catch { skipped.push(id); }
+	}
+	return { sessions: listed.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id)), skipped: skipped.sort() };
 }
 
 const summary = (chat: ChatRecord) => ({ id: chat.id, title: chat.title, kind: chat.kind ?? "teach",
 	createdAt: chat.createdAt, updatedAt: chat.updatedAt, messageCount: chat.messages.length });
+
+// The full managed-tree walk is recursive and synchronous, so it runs at most
+// once per window per process (module scope: HTTP mode builds a server per
+// request). Store identity and the data root are still checked on every call.
+const TREE_CHECK_WINDOW_MS = 30_000;
+let treeCheckedAt = Number.NEGATIVE_INFINITY;
 
 export function createMcpServer(storeId: string | null = null): McpServer {
 	const server = new McpServer({ name: "learnharness", version: "1.0.0" });
@@ -65,7 +84,10 @@ export function createMcpServer(storeId: string | null = null): McpServer {
 		if (storeId) verifyStore(PATHS.data, storeId);
 		if (fs.existsSync(PATHS.data)) {
 			if (fs.lstatSync(PATHS.data).isSymbolicLink() || fs.realpathSync(PATHS.data) !== PATHS.data) throw new Error("Unsafe data directory");
-			validateTree(PATHS.data);
+			if (Date.now() - treeCheckedAt >= TREE_CHECK_WINDOW_MS) {
+				validateTree(PATHS.data, fs, { readOnly: true });
+				treeCheckedAt = Date.now();
+			}
 		}
 	};
 	function register<S extends z.ZodRawShape>(name: string, description: string, shape: S,
@@ -93,20 +115,23 @@ export function createMcpServer(storeId: string | null = null): McpServer {
 	};
 	const filteredSessions = (args: z.infer<z.ZodObject<typeof filters>>) => {
 		const courseScope = scope(args.course);
-		return sessions().filter(chat => (!courseScope || courseScope.sources.has(chat.id)) && (!args.kind || (chat.kind ?? "teach") === args.kind)
+		const found = sessions();
+		const matches = found.sessions.filter(chat => (!courseScope || courseScope.sources.has(chat.id)) && (!args.kind || (chat.kind ?? "teach") === args.kind)
 			&& (!args.date || chat.createdAt.startsWith(args.date)) && (!args.text ||
 				`${chat.title}\n${sessionMarkdown(chat.messages, { notes: chat.kind === "notes" })}`.toLowerCase().includes(args.text.toLowerCase())));
+		return { matches, skipped: found.skipped };
 	};
 	const listSessions = (args: z.infer<z.ZodObject<typeof filters>>) => {
-		const all = filteredSessions(args);
-		return { sessions: all.slice(args.offset, args.offset + args.limit).map(summary), matched: all.length, nextOffset: args.offset + args.limit < all.length ? args.offset + args.limit : null };
+		const { matches: all, skipped } = filteredSessions(args);
+		return { skipped, sessions: all.slice(args.offset, args.offset + args.limit).map(summary), matched: all.length, nextOffset: args.offset + args.limit < all.length ? args.offset + args.limit : null };
 	};
 	const courseData = (id: string) => {
 		const state = courseStore.read();
 		const course = state.courses.find(course => course.id === id);
 		if (!course) throw new Error("Course not found");
 		const resolved = scope(id)!;
-		return { course, sources: [...resolved.sources], sessions: sessions().filter(chat => resolved.sources.has(chat.id)).map(summary) };
+		const found = sessions();
+		return { skipped: found.skipped, course, sources: [...resolved.sources], sessions: found.sessions.filter(chat => resolved.sources.has(chat.id)).map(summary) };
 	};
 	register("list_courses", "List courses.", {}, () => courseStore.read().courses);
 	register("get_course", "Get a course, its source IDs, and session summaries (includes inherited courses).", { id: idSchema }, args => courseData(args.id));
@@ -121,7 +146,8 @@ export function createMcpServer(storeId: string | null = null): McpServer {
 	register("get_session_digest", "Get a compact grounded digest including mistakes, coverage and practice outcomes. Use chatIds or courseId.", { chatIds: z.array(idSchema).min(1).max(200).optional(), courseId: idSchema.optional() }, args => {
 		const input = handoutRequest.parse({ chatIds: args.chatIds, courseId: args.courseId, template: "session" });
 		const courses = courseStore.read();
-		return sessionDigest(selectHandoutSessions(input, sessions(), courses), { courses });
+		const found = sessions();
+		return { skipped: found.skipped, ...sessionDigest(selectHandoutSessions(input, found.sessions, courses), { courses }) };
 	});
 	register("list_notes", "List notes-kind sessions.", filters, args => listSessions({ ...args, kind: "notes" }));
 	register("get_note", "Get a notes-kind session as Markdown.", { id: idSchema }, args => {
