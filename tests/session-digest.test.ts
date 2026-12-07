@@ -110,3 +110,17 @@ test("the digest budget follows the model context window", () => {
 	assert.equal(digestBudgetForContext(1_000), 8_000);
 	assert.equal(digestBudgetForContext(10_000_000), 150_000);
 });
+
+test("a whole-course scope degrades quickly and reports every trim, including teacher prose (review-1 #12)", () => {
+	const records = Array.from({ length: 30 }, (_, i) => { const r = largeSession(60); r.id = `chat_course_${i}`; r.createdAt = `2026-12-01T10:${String(i).padStart(2, "0")}:00.000Z`; return r; });
+	const started = Date.now();
+	const digest = sessionDigest(records, { maxTokens: 57_600 });
+	assert.ok(Date.now() - started < 3000, `reducer must not be quadratic (took ${Date.now() - started} ms)`);
+	const parsed = JSON.parse(digest.text);
+	const wrong = parsed.sessions.flatMap((s: { evidence: { outcome: string }[] }) => s.evidence).filter((e: { outcome: string }) => e.outcome === "wrong").length;
+	assert.equal(wrong, 30 * Math.floor((60 + 3) / 7), "every wrong answer in every session survives");
+	assert.ok(digest.trimmed.some(t => /teacher prose entries omitted/.test(t)), JSON.stringify(digest.trimmed));
+	assert.ok(digest.trimmed.some(t => /correct or ungraded items dropped/.test(t)));
+	assert.deepEqual(parsed.trimmed, digest.trimmed);
+	if (digest.overBudget) assert.ok(digest.trimmed.some(t => t.includes("wrong and don't-know items alone exceed the budget")), "an unavoidable overrun is stated, never silent");
+});

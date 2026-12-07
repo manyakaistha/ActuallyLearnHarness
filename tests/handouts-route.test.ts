@@ -135,3 +135,33 @@ test("the POST resolves while a slow turn is still running and does not hold the
 	const release = beginDataMigration(); release(); // a data-folder change is not blocked by the POST itself
 	finish();
 });
+
+test("a late provider failure keeps one chat that Retry completes in place, with no second chat (review-1 #13)", async () => {
+	const { createFauxCore, fauxAssistantMessage, fauxText } = await import("@earendil-works/pi-ai");
+	const { createNotesAgent } = await import("../src/agent/teacher-agent.ts");
+	const { handleChatInput } = await import("../src/server/chat-handler.ts");
+	const { runningTurn } = await import("../src/server/turn-runs.ts");
+	const { endsInFailedTurn } = await import("../src/core/input-events.ts");
+	const { sessionMarkdown } = await import("../src/core/session-markdown.ts");
+	process.env.OPENROUTER_API_KEY = "test-key-presence-gate";
+	const faux = createFauxCore({});
+	faux.setResponses([fauxAssistantMessage([], { stopReason: "error", errorMessage: "Provider quota exhausted" }), fauxAssistantMessage([fauxText("## Mistakes\n\nYou forgot the coefficient in the power rule.")])]);
+	const run = (id: string, input: Parameters<typeof handleChatInput>[1]) => handleChatInput(id, input, opts => createNotesAgent({ chatId: id, chatStore: stores.chatStore, jobStore: stores.jobStore, spawn: () => {}, searchAvailable: () => false }, { ...opts, engine: { model: faux.getModel(), streamFn: faux.streamSimple } }));
+	const before = stores.chatStore.listChats().length;
+	const response = await generateHandout(request({ chatIds: ["chat_derivatives"], template: "mistakes" }), async (id, input) => {
+		stores.chatStore.saveSettings(id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		return run(id, input);
+	});
+	assert.equal(response.status, 201);
+	const { id } = await response.json();
+	await new Response(runningTurn(id)?.subscribe()).arrayBuffer();
+	assert.equal(stores.chatStore.listChats().length, before + 1);
+	assert.ok(endsInFailedTurn(stores.chatStore.getChat(id)!.messages), "the chat shows the failed response with the retry affordance");
+	const retried = await run(id, { type: "retry" });
+	assert.ok(retried.ok, await retried.clone().text());
+	await new Response(runningTurn(id)?.subscribe()).arrayBuffer();
+	const saved = stores.chatStore.getChat(id)!;
+	assert.match(sessionMarkdown(saved.messages, { notes: true }), /forgot the coefficient/);
+	assert.equal(endsInFailedTurn(saved.messages), false);
+	assert.equal(stores.chatStore.listChats().length, before + 1, "retry reused the same chat");
+});

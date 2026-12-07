@@ -101,19 +101,30 @@ export function sessionDigest(records: readonly ChatRecord[], options: { courses
 	for (const session of sanitized) session.teacherProse = [];
 	const notes = new Map<string, number>();
 	const note = (what: string, count = 1) => notes.set(what, (notes.get(what) ?? 0) + count);
-	const serialize = () => JSON.stringify({ coverageIsNotMastery: true, teacherProseMayBeTruncated: true, trimmed: [...notes].map(([what, count]) => `${what}: ${count}`), sessions: sanitized });
+	const trimmedList = () => [...notes].map(([what, count]) => `${what}: ${count}`);
+	const serialize = () => JSON.stringify({ coverageIsNotMastery: true, teacherProseMayBeTruncated: true, trimmed: trimmedList(), sessions: sanitized });
 	const bytes = (value: string) => new TextEncoder().encode(value).length;
 	const budget = maxTokens * BYTES_PER_TOKEN;
-	const fits = () => bytes(serialize()) <= budget;
+	// One full serialization up front; afterwards each stage adjusts `total` by the
+	// size delta of just the items it touches and resyncs exactly once at its end,
+	// so a whole-course scope costs O(items), not O(items^2).
+	const sizeOf = (value: unknown) => bytes(JSON.stringify(value));
+	const NOTES_RESERVE = 2048;
+	let total = bytes(serialize());
+	const resync = () => { total = bytes(serialize()); };
+	const fits = () => total + NOTES_RESERVE <= budget;
+	const lastFirst = <T,>(list: readonly T[]) => [...list].reverse();
 	const items = sanitized.flatMap(session => session.evidence as Obj[]);
-	const lastFirst = <T,>(list: T[]) => [...list].reverse();
-	/** Apply `change` to each item last-first until the digest fits; counts only real changes. */
-	const shrink = (what: string, list: Obj[], change: (item: Obj) => boolean): boolean => {
-		for (const item of lastFirst(list)) {
-			if (fits()) return true;
-			if (change(item)) note(what);
+	const others = items.filter(item => !isMistake(item));
+	const mistakes = items.filter(isMistake);
+	/** Apply `change` to each item last-first until the digest fits. */
+	const shrink = (what: string, list: Obj[], change: (item: Obj) => boolean) => {
+		for (let at = list.length - 1; at >= 0 && !fits(); at--) {
+			const item = list[at]!;
+			const before = sizeOf(item);
+			if (change(item)) { total += sizeOf(item) - before; note(what); }
 		}
-		return fits();
+		resync();
 	};
 	const clipFields = (item: Obj, fields: string[], limit: number) => {
 		let changed = false;
@@ -121,18 +132,20 @@ export function sessionDigest(records: readonly ChatRecord[], options: { courses
 		return changed;
 	};
 	const THINK = ["explanation", "thinking", "readingThinking", "text", "other"];
-	const proseOf = (limit: number) => (): boolean => {
+	const trimProse = (what: string, limit: number) => {
+		if (fits()) return;
 		let changed = false;
-		for (const session of sanitized) {
-			for (const entry of session.learnerProse) { const next = clip(entry.text, limit) as string; if (next !== entry.text) { entry.text = next; changed = true; } }
-			for (const thread of session.sideQuestions) for (const m of thread.messages) { const next = clip(m.text, limit) as string; if (next !== m.text) { m.text = next; changed = true; } }
+		for (const session of lastFirst(sanitized)) {
+			if (fits()) break;
+			const before = sizeOf([session.learnerProse, session.sideQuestions]);
+			let touched = false;
+			for (const entry of session.learnerProse) { const next = clip(entry.text, limit) as string; if (next !== entry.text) { entry.text = next; touched = true; } }
+			for (const thread of session.sideQuestions) for (const m of thread.messages) { const next = clip(m.text, limit) as string; if (next !== m.text) { m.text = next; touched = true; } }
+			if (touched) { total += sizeOf([session.learnerProse, session.sideQuestions]) - before; changed = true; }
 		}
-		return changed;
+		if (changed) note(what);
+		resync();
 	};
-	const trimProse = (what: string, limit: number) => { if (!fits() && proseOf(limit)()) note(what); };
-	const others = items.filter(item => !isMistake(item));
-	const mistakes = items.filter(isMistake);
-	let overBudget = false;
 	if (!fits()) {
 		shrink("explanations and thinking shortened on correct or ungraded items", others, item => clipFields(item, THINK, 240));
 		trimProse("learner and side-question text shortened (600 chars)", 600);
@@ -141,37 +154,44 @@ export function sessionDigest(records: readonly ChatRecord[], options: { courses
 		// Drop correct items last-first, only as many as needed.
 		for (const session of lastFirst(sanitized)) {
 			const list = session.evidence as Obj[];
-			for (let at = list.length - 1; at >= 0 && !fits(); at--) if (!isMistake(list[at]!)) { list.splice(at, 1); note("correct or ungraded items dropped"); }
+			for (let at = list.length - 1; at >= 0 && !fits(); at--) if (!isMistake(list[at]!)) { total -= sizeOf(list[at]) + 1; list.splice(at, 1); note("correct or ungraded items dropped"); }
 		}
+		resync();
 		trimProse("learner and side-question text shortened (200 chars)", 200);
 		shrink("explanations and thinking shortened on wrong or don't-know items (120 chars)", mistakes, item => clipFields(item, THINK, 120));
-		if (!fits()) for (const session of sanitized) if (session.learnerProse.length || session.sideQuestions.length) {
-			if (fits()) break;
+		for (const session of lastFirst(sanitized)) if (!fits() && (session.learnerProse.length || session.sideQuestions.length)) {
+			total -= sizeOf([session.learnerProse, session.sideQuestions]);
 			note("learner and side-question messages dropped", session.learnerProse.length + session.sideQuestions.length);
 			session.learnerProse = []; session.sideQuestions = [];
 		}
+		resync();
 		shrink("questions and options shortened on wrong or don't-know items", mistakes, item => {
 			let c = clipFields(item, ["question", "statement", "modelSolution", "verdict", "correctAnswer"], 400);
 			if (Array.isArray(item.options)) { item.options = item.options.map((o: unknown) => ({ ...(o as Obj), label: clip((o as Obj).label, 80) })); c = true; }
 			return c;
 		});
-		if (!fits()) { overBudget = true; note("the wrong and don't-know items alone exceed the budget; sent without further trimming"); }
+		// The chosen answer and the correct option stay; the full option list is the last thing to go.
+		shrink("option lists removed from wrong or don't-know items (chosen and correct answers kept)", mistakes, item => "options" in item ? delete item.options : false);
 	}
-	// Teacher prose takes whatever room is left, truncating the last entry that fits.
-	let truncated = notes.size > 0;
-	let room = budget - bytes(serialize());
+	const overBudget = bytes(serialize()) > budget;
+	if (overBudget) note("the wrong and don't-know items alone exceed the budget; sent without further trimming");
+	// Teacher prose takes whatever room is left (the notes about it fit in the reserve).
+	const totalProse = fullProse.reduce((n, prose) => n + prose.length, 0);
+	let kept = 0, shortened = 0;
+	let room = budget - bytes(serialize()) - 512;
+	const cost = (entry: { messageId: string; text: string }) => sizeOf(entry) + 1;
 	outer: for (const [i, prose] of fullProse.entries()) for (const item of prose) {
-		const cost = (entry: typeof item) => bytes(JSON.stringify(entry)) + 1;
-		if (cost(item) <= room) { sanitized[i]!.teacherProse.push(item); room -= cost(item); continue; }
-		truncated = true;
+		if (cost(item) <= room) { sanitized[i]!.teacherProse.push(item); room -= cost(item); kept++; continue; }
 		let low = 0, high = item.text.length;
 		while (low < high) {
 			const mid = Math.ceil((low + high) / 2);
 			if (cost({ ...item, text: item.text.slice(0, mid) + " [truncated]" }) <= room) low = mid; else high = mid - 1;
 		}
-		if (low > 0) sanitized[i]!.teacherProse.push({ ...item, text: item.text.slice(0, low) + " [truncated]" });
+		if (low > 0) { sanitized[i]!.teacherProse.push({ ...item, text: item.text.slice(0, low) + " [truncated]" }); kept++; shortened++; }
 		break outer;
 	}
+	if (shortened) note("teacher prose entries cut short", shortened);
+	if (totalProse - kept > 0) note("teacher prose entries omitted", totalProse - kept);
 	const text = serialize();
-	return { text, truncated, tokenUpperBound: Math.ceil(bytes(text) / BYTES_PER_TOKEN), maxTokens, overBudget, trimmed: [...notes].map(([what, count]) => `${what}: ${count}`) };
+	return { text, truncated: notes.size > 0, tokenUpperBound: Math.ceil(bytes(text) / BYTES_PER_TOKEN), maxTokens, overBudget, trimmed: trimmedList() };
 }
