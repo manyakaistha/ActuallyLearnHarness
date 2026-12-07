@@ -75,6 +75,17 @@ describe("buildSessionTree", () => {
 		assert.deepEqual(shape(buildSessionTree(sessions, undefined, { query: "" })), ["s3", "s2", "s1", "s4"]);
 	});
 
+	it("hides empty auto-imported source folders (e.g. crs_*) while keeping manually created folders and imported folders that hold sessions", () => {
+		const importedEmpty = { ...folder("f-crs-empty", "crs_ac4c4d49-2ea9"), importPath: "crs_ac4c4d49-2ea9" };
+		const importedWithSession = { ...folder("f-crs-used", "crs_used"), importPath: "crs_used" };
+		const manualEmpty = folder("f-manual", "My Folder");
+		const o = org([importedEmpty, importedWithSession, manualEmpty], { n1: "f-crs-empty", s1: "f-crs-used" });
+		assert.deepEqual(shape(buildSessionTree([s("s1", "Ch 1", 5)], o, { query: "" })), [
+			{ "f-crs-used": ["s1"] },
+			{ "f-manual": [] },
+		]);
+	});
+
 	it("flatten hides closed folders' contents; the walk order is the visible session rows", () => {
 		const tree = buildSessionTree(sessions, organization, { query: "" });
 		const closed = flattenSessionTree(tree, () => false).flatMap((r) => r.type === "session" ? [r.session.id] : []);

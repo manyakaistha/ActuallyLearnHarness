@@ -87,6 +87,7 @@ export function buildSessionTree<T extends SidebarSession>(
 				if (childActivity !== null) score = Math.max(score, child.score);
 			}
 			if (activity === null && (options.hideEmpty || query
+				|| (Boolean(folder.importPath) && inner.length === 0)
 				|| (holdsSessions(folder.id, within) && !inner.some((child) => child.type === "folder")))) continue;
 			children.push({ type: "folder", folder, children: inner, activity, score });
 		}
