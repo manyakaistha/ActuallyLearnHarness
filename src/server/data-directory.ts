@@ -24,6 +24,7 @@ import { hasRunningTurns } from "./turn-liveness.ts";
 import { anyCourseScanning } from "./course-sources.ts";
 import { rebaseManagedCoursePaths } from "./courses.ts";
 import { refreshWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
+import { isMcpRuntimeInitialized, reconcileMcpRuntime } from "./mcp-runtime.ts";
 
 export class DataDirectoryInputError extends Error {}
 export { DataDirectoryBusyError };
@@ -129,6 +130,9 @@ export function broadcastDataDirSwitch(): void {
 		refreshWorkerRequestAdmission();
 	} catch (err) {
 		console.error("[data-directory] failed to refresh worker request admission:", err);
+	}
+	if (isMcpRuntimeInitialized()) {
+		void reconcileMcpRuntime();
 	}
 	emit("courses-changed", {});
 	emit("chats-changed", {});

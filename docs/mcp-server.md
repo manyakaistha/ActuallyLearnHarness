@@ -1,10 +1,53 @@
 # Connect an agent to LearnHarness
 
-The MCP server reads your courses, sessions, notes, sources, and knowledge graph. It works while the desktop app is closed. It does not call a model or change learning data.
+The MCP server reads your courses, sessions, notes, sources, and knowledge graph. You can run it automatically over loopback HTTP while LearnHarness is open, or spawn it via stdio while the desktop app is closed. It does not call a model or change learning data.
 
-## Start the server
+## Start with the app
 
-Use a source checkout with its Node dependencies installed. The packaged desktop app does not include this script, so it cannot run the server. Run the entry script with Node 22 or newer:
+Open **Settings → Integrations** and turn on **Start MCP server when LearnHarness opens** (off by default).
+
+- **Works everywhere:** The loopback Streamable HTTP listener runs inside the LearnHarness server process, so it works in `npm run dev`, `next start`, and the packaged desktop app without a source checkout or `scripts/lh-mcp.mjs`.
+- **Port and lifecycle:** Defaults to port `3333` (`1024–65535`) on `127.0.0.1` (`http://127.0.0.1:<port>/mcp`). It automatically restarts if you switch data folders, change the port, or regenerate the token, and closes when LearnHarness exits. Startup port conflicts or credential errors are shown in **Settings → Integrations** without blocking app startup.
+- **Token storage:** On first enable, LearnHarness generates a random 64-character hex bearer token and stores it in `mcp-credentials.json` inside the active data folder (`0600`). It is never written to `settings.json`, excluded from GitHub sync (`*-credentials.json*`), and never readable through MCP tools. Use **Copy token**, **Reveal token**, and **Regenerate** in **Settings → Integrations**.
+
+Copy-paste HTTP client configurations are shown in **Settings → Integrations**:
+
+- **Claude Code:**
+
+  ```sh
+  claude mcp add --transport http learnharness http://127.0.0.1:3333/mcp --header "Authorization: Bearer <token>"
+  ```
+
+- **Codex (`~/.codex/config.toml`):**
+
+  ```toml
+  [mcp_servers.learnharness]
+  url = "http://127.0.0.1:3333/mcp"
+
+  [mcp_servers.learnharness.http_headers]
+  Authorization = "Bearer <token>"
+  ```
+
+  Codex also supports `bearer_token_env_var = "LH_MCP_TOKEN"` instead of `[mcp_servers.learnharness.http_headers]` if you keep the token in your shell environment.
+
+- **Gemini CLI (`~/.gemini/settings.json`):**
+
+  ```json
+  {
+    "mcpServers": {
+      "learnharness": {
+        "httpUrl": "http://127.0.0.1:3333/mcp",
+        "headers": {
+          "Authorization": "Bearer <token>"
+        }
+      }
+    }
+  }
+  ```
+
+## Start the server (standalone stdio)
+
+Use a source checkout with its Node dependencies installed. The packaged desktop app does not include this script, so it cannot run the stdio script. Run the entry script with Node 22 or newer:
 
 ```sh
 node /absolute/path/to/learnharness/scripts/lh-mcp.mjs
@@ -32,7 +75,7 @@ This explicit override order is specific to the MCP server. `LH_DATA_CONFIG_FILE
 
 ## Configure your agent
 
-Open **Settings → Integrations** in the source-checkout app. Copy the snippet for your agent. In the packaged desktop app, the panel shows a notice instead of snippets, because the app cannot run this script; use a source checkout (`npm ci`, then `npm run dev`) to get them. The panel fills in the repository's absolute path and the server's Node executable. Merge the snippet with your existing configuration.
+Open **Settings → Integrations** to copy HTTP snippets (available in both source checkouts and the packaged desktop app) or, in a source checkout, stdio snippets. In the packaged desktop app, the stdio subsection shows a notice instead because the app cannot run `scripts/lh-mcp.mjs`; use the built-in HTTP option above, or run a source checkout (`npm ci`, then `npm run dev`) for stdio snippets. For stdio, the panel fills in the repository's absolute path and the server's Node executable. Merge the snippet with your existing configuration.
 
 For Claude Desktop, add this entry to `claude_desktop_config.json`. Gemini CLI uses the same `mcpServers` shape in `~/.gemini/settings.json`:
 

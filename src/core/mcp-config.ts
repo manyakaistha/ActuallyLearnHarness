@@ -13,8 +13,44 @@ export function mcpConfigSnippets(repo: string, node: string): McpSnippet[] {
 	];
 }
 
-export const MCP_SOURCE_CHECKOUT_NOTICE = "The desktop app cannot run the MCP server script, so no runnable snippets are offered. "
-	+ "Use a source checkout: run `npm ci`, then `npm run dev`, and open Settings → Integrations at http://localhost:3000. See docs/mcp-server.md.";
+/** Streamable HTTP client snippets for the app-hosted MCP server. */
+export function mcpHttpConfigSnippets(url: string, token = "<token>"): McpSnippet[] {
+	const needsQuotes = /[\s'"\\$`]/.test(url);
+	const cliUrl = needsQuotes ? `'${url.replace(/'/g, "'\\''")}'` : url;
+	const headerArg = token.includes('"') || token.includes("$") || token.includes("`") || token.includes("\\")
+		? `'${`Authorization: Bearer ${token}`.replace(/'/g, "'\\''")}'`
+		: `"Authorization: Bearer ${token}"`;
+	const geminiConfig = {
+		mcpServers: {
+			learnharness: {
+				httpUrl: url,
+				headers: {
+					Authorization: `Bearer ${token}`,
+				},
+			},
+		},
+	};
+	return [
+		{
+			title: "Claude Code",
+			location: "Terminal",
+			text: `claude mcp add --transport http learnharness ${cliUrl} --header ${headerArg}`,
+		},
+		{
+			title: "Codex",
+			location: "~/.codex/config.toml",
+			text: `[mcp_servers.learnharness]\nurl = ${JSON.stringify(url)}\n\n[mcp_servers.learnharness.http_headers]\nAuthorization = ${JSON.stringify(`Bearer ${token}`)}`,
+		},
+		{
+			title: "Gemini CLI",
+			location: "~/.gemini/settings.json",
+			text: JSON.stringify(geminiConfig, null, 2),
+		},
+	];
+}
+
+export const MCP_SOURCE_CHECKOUT_NOTICE = "The desktop app cannot run the stdio MCP server script, so no stdio snippets are offered. "
+	+ "Enable the HTTP server above, or use a source checkout: run `npm ci`, then `npm run dev`, and open Settings → Integrations at http://localhost:3000. See docs/mcp-server.md.";
 
 /**
  * What Settings can offer. The desktop app hosts the Next server under the
