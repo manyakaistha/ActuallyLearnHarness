@@ -65,6 +65,7 @@ const PRODUCT_NAME = (() => {
 // "LearnHarness-dev".
 app.setName(PRODUCT_NAME);
 const { inspectDataLocation, resolveStartupDataLocation } = require("./data-location.cjs");
+const { seedLegacyProfile } = require("./legacy-profile-seed.cjs");
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DEFAULT_DATA_DIR = () => path.join(app.getPath("userData"), "data");
 const DATA_CONFIG_FILE = () => path.join(app.getPath("userData"), "data-location.json");
@@ -733,6 +734,16 @@ async function main() {
 
 	const devUrl = process.env.LH_DEV_URL;
 	if (!devUrl) {
+		try {
+			seedLegacyProfile({
+				userData: app.getPath("userData"),
+				productName: PRODUCT_NAME,
+				fsImpl: fs,
+				log,
+			});
+		} catch (error) {
+			log(`legacy profile seed skipped: ${error?.message ?? error}`);
+		}
 		startupDataLocation = await resolveStartupDataLocation({
 			configFile: DATA_CONFIG_FILE(),
 			defaultDir: DEFAULT_DATA_DIR(),

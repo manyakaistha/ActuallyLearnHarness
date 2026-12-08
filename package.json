@@ -1,5 +1,6 @@
 {
 	"name": "learnharness",
+	"productName": "LearnHarness Red",
 	"version": "0.8.0",
 	"license": "AGPL-3.0-only",
 	"author": {
