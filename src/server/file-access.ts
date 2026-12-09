@@ -1,8 +1,10 @@
 /** Current optional learner-source preferences, wired by the server
  * composition root into the #157 policy seam. Mandatory #421 protection
  * stays in fs-shared; do NOT add a whole data/userData denial here. */
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PATHS } from "../../config.ts";
 import type { FileAccessPolicy } from "../agent/tools/file-access.ts";
 import type { CourseState } from "../core/contracts/courses.ts";
 import { courseOf, resolveCourseScope } from "../core/courses.ts";
@@ -14,6 +16,17 @@ export function expandFolder(folder: string, home: string = os.homedir()): strin
 	if (folder.startsWith("~/") || folder.startsWith(`~${path.sep}`)) return path.join(home, folder.slice(2));
 	if (!path.isAbsolute(folder)) throw new Error("Invalid file-access folder for this server filesystem");
 	return path.resolve(folder);
+}
+
+function wisprFlowSourcesDir(): string | null {
+	const dir = path.resolve(path.join(/* turbopackIgnore: true */ PATHS.data, "sources", "wispr-flow"));
+	try {
+		const stat = fs.lstatSync(/* turbopackIgnore: true */ dir, { throwIfNoEntry: false });
+		if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return null;
+		return dir;
+	} catch {
+		return null;
+	}
 }
 
 export function fileAccessPolicy(chatId?: string): FileAccessPolicy {
@@ -41,7 +54,12 @@ export function fileAccessPolicy(chatId?: string): FileAccessPolicy {
 	}
 	const result = readFileAccessSettings();
 	if (!result.ok) return { restricted: true, folders: [], error: result.error };
-	return { restricted: result.settings.restricted, folders: result.settings.folders.map((folder) => expandFolder(folder)) };
+	const folders = result.settings.folders.map((folder) => expandFolder(folder));
+	const wisprDir = wisprFlowSourcesDir();
+	if (wisprDir && !folders.some((folder) => path.resolve(folder) === wisprDir)) {
+		folders.push(wisprDir);
+	}
+	return { restricted: result.settings.restricted, folders };
 }
 
 /** Safe UI diagnostic, no raw JSON/file contents. A corrupt record must

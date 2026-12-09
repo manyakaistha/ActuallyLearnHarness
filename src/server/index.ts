@@ -103,3 +103,20 @@ export { addPaper, paperActivities, readPaper, listPapers } from "./paper-dossie
 export { readDossier, readPaperIndex, paperEntry } from "../store/papers.ts";
 export { paperInput, paperPage, PaperInputError } from "./papers.ts";
 export { DataDirectoryBusyError } from "../store/data-write-gate.ts";
+export { apiRequestRefusal } from "./desktop-access.ts";
+export {
+	disconnectWisprFlow,
+	getWisprFlowStatus,
+	startWisprFlowConnect,
+	WisprFlowAuthError,
+} from "./wispr-flow-auth.ts";
+export {
+	listWisprFlowFolders,
+	searchWisprFlowNotes,
+	testWisprFlowConnection,
+} from "./wispr-flow-mcp.ts";
+export {
+	importWisprFlowNotes,
+	WisprImportInputError,
+	WISPR_SOURCES_SUBDIR,
+} from "./wispr-flow-import.ts";

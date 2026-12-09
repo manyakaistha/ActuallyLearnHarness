@@ -32,6 +32,10 @@ import {
 } from "./jobs.ts";
 import { runPiTurn } from "./pi/ui-stream.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
+import { setWisprFlowToolDeps } from "../agent/tools/wispr-flow.ts";
+import { getWisprFlowStatus } from "./wispr-flow-auth.ts";
+import { listWisprFlowFolders, searchWisprFlowNotes } from "./wispr-flow-mcp.ts";
+import { importWisprFlowNotes } from "./wispr-flow-import.ts";
 import { fileAccessPolicy } from "./file-access.ts";
 import { coursePromptSegmentForSource, resolveCourseGraphContext } from "../core/courses.ts";
 import { getGraph, scopedGraphNodes } from "../core/graph.ts";
@@ -204,6 +208,12 @@ setJobRespawn((jobId) => void jobRunner.runJob(jobId));
 // tools read it fresh per call (course folders or global allowed folders +
 // the app's private paths).
 setFileAccessPolicy(fileAccessPolicy);
+setWisprFlowToolDeps({
+	getWisprFlowStatus,
+	listWisprFlowFolders,
+	searchWisprFlowNotes,
+	importWisprFlowNotes,
+});
 
 const courseSegmentFor = (chatId: string): string | null =>
 	[coursePromptSegmentForSource(stores.courseStore.read(), chatId), paperSegment(stores.chatStore.getChat(chatId))].filter(Boolean).join("\n\n") || null;
@@ -786,6 +796,7 @@ async function startChatInput(
 	// split, no plan/question tools; problem + conclude and the practice
 	// side-tool registry. buildAgent stays honored (the test seam is
 	// uniform across kinds).
+	const activeCourseId = courseScopeFor(chatId)()?.scope.courseId ?? null;
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
 		: record.kind === "notes"
@@ -794,6 +805,7 @@ async function startChatInput(
 			? createPracticeAgent(
 					{
 						chatId,
+						courseId: activeCourseId,
 						chatStore: stores.chatStore,
 						// TARGET VALIDATION (owner round 9): the practice tools read the
 						// graph fresh per pose (course-scoped with own first when in a
@@ -818,6 +830,7 @@ async function startChatInput(
 			? createTeacherAgent(
 					{
 						chatId,
+						courseId: activeCourseId,
 						chatStore: stores.chatStore,
 						jobStore: stores.jobStore,
 						spawn: (job, input) => void jobRunner.runJob(job.id, input),
@@ -831,6 +844,7 @@ async function startChatInput(
 			: createProberAgent(
 					{
 						chatId,
+						courseId: activeCourseId,
 						chatStore: stores.chatStore,
 						deliver: (steer) => void deliverJobResult(steer),
 						// Fix wave (2026-09-20): the prober carries research + pdf

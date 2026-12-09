@@ -148,3 +148,4 @@ export * from "./slash-commands.ts";
 export * from "./contracts/paper.ts";
 export { paperCoverage } from "./paper-coverage.ts";
 export * from "./paper-ui.ts";
+export * from "./contracts/wispr-flow.ts";

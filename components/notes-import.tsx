@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
+import { WisprFlowImportDialog } from "./wispr-flow-import-dialog";
 import { WaypointsIcon } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
 import { IMPORT_ACCEPT } from "@/lib/notes-import-limits.ts";
@@ -83,11 +84,13 @@ async function postCourseImport(files: readonly File[], target: NotesImportTarge
 const pageImportQueue = createNotesImportQueue((files, target) =>
 	target ? postCourseImport(files, target) : postNotesImport(files),
 );
+const wisprImportFinished = new Set<() => void>();
 export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () => void } = {}) {
 	const { courses, uploadFiles } = useCourses();
 	const snapshot = useSyncExternalStore(pageImportQueue.subscribe, pageImportQueue.getSnapshot, () => EMPTY_IMPORT_QUEUE);
 	const latest = useRef(callbacks);
 	latest.current = callbacks;
+	useEffect(() => { const finish = () => latest.current.onFinish?.(); wisprImportFinished.add(finish); return () => { wisprImportFinished.delete(finish); }; }, []);
 	const seenCompletion = useRef(snapshot.completion);
 	useEffect(() => {
 		if (seenCompletion.current !== snapshot.completion) {
@@ -115,7 +118,8 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 /** PR198's shared Files / Folder native picker. Unlike the donor, it remains
  * available while work is running; later selections join the SAME queue. */
 export function NotesImportControl({ importing, onImportFiles }: { importing: boolean; onImportFiles: (files: FileList | null, courseId?: string | null) => void }) {
-	const { courses, activeCourseId } = useCourses();
+	const { courses, activeCourseId, refresh } = useCourses();
+	const [wisprOpen, setWisprOpen] = useState(false);
 	const [selectedCourseId, setSelectedCourseId] = useState<string>(() => activeCourseId ?? "");
 	useEffect(() => {
 		setSelectedCourseId(activeCourseId ?? "");
@@ -141,7 +145,7 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 		onClose: () => { setOpen(false); return "closed"; } });
 	const choices = [["Files", filesRef], ["Folder", folderRef]] as const;
 	return (
-		<div ref={rootRef} className="relative shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur"
+		<div ref={rootRef} className="relative flex shrink-0 items-center rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur"
 			onBlur={(event) => { if (interactions.isElementEligible(panelRef.current) && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
 			<input ref={filesRef} type="file" multiple accept={IMPORT_ACCEPT} className="hidden" onChange={onChange} />
 			<input ref={folderRef} type="file" {...{ webkitdirectory: "" }} className="hidden" onChange={onChange} />
@@ -151,6 +155,7 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 					<WaypointsIcon className="size-3" />{importing ? "Extracting…" : "Extract files…"}
 				</button>
 			</Hint>
+			<button type="button" className="h-7 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent" onClick={() => { setOpen(false); setWisprOpen(true); }}>Wispr Flow</button>
 			{open && (
 				<div ref={panelRef} role="menu" aria-label="Extract files into the graph" aria-describedby={hintId} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-1 w-52 rounded-lg border bg-card p-1 shadow-lg">
 					<div role="none"><p id={hintId} className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">For lessons, attach material to a session instead.</p></div>
@@ -176,6 +181,7 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 						onClick={() => { setOpen(false); input.current?.click(); }}>{label}</button>)}
 				</div>
 			)}
+			<WisprFlowImportDialog open={wisprOpen} onClose={() => setWisprOpen(false)} courseId={selectedCourseId || null} courseName={courses.find(c => c.id === selectedCourseId)?.name} onImported={() => { void refresh(); for (const finish of wisprImportFinished) finish(); }} />
 		</div>
 	);
 }

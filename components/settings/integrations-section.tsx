@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { MCP_PORT_MAX, MCP_PORT_MIN, mcpHttpConfigSnippets, type McpSnippet } from "@/src/core";
 import { CommitInput, SettingsGroup, SettingsRow, SettingsSection, Toggle } from "./controls.tsx";
 
+import { WisprFlowSection } from "./wispr-flow-section";
+
 type Integration = {
 	enabled: boolean;
 	port: number;
@@ -248,6 +250,8 @@ export function IntegrationsSection() {
 							</p>
 						)}
 					</SettingsGroup>
+
+					<WisprFlowSection />
 
 					<SettingsGroup label="HTTP client snippets" testid="integrations-http-snippets">
 						<p className="text-xs text-muted-foreground">

@@ -26,6 +26,7 @@ import { createLsTool } from "./tools/ls.ts";
 import { createFindTool } from "./tools/find.ts";
 import { createGrepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
+import { createWisprFlowTools } from "./tools/wispr-flow.ts";
 import { healToolRecord } from "./tools/heal.ts";
 import type { GraphStore } from "../core/ports.ts";
 
@@ -279,6 +280,13 @@ export interface ProberToolContext extends ProbeDoneContext {
 	graphStore?: GraphStore;
 	/** Optional live course-scope resolver for prober graph tools. */
 	courseScope?: GraphToolContext["courseScope"];
+	/** Optional explicit course id for Wispr Flow imports (falls back to courseScope). */
+	courseId?: string | null;
+}
+
+function wisprFlowToolRecord(ctx: { chatId: string; courseId?: string | null; courseScope?: GraphToolContext["courseScope"] }): Record<string, AgentTool<any>> {
+	const courseId = ctx.courseId ?? ctx.courseScope?.()?.scope.courseId ?? null;
+	return Object.fromEntries(createWisprFlowTools({ chatId: ctx.chatId, courseId }).map((tool) => [tool.name, tool]));
 }
 
 /** The prober's tool set: probe quiz (no nodeId) + ask + the learner-fs
@@ -342,6 +350,7 @@ export function createProberTools(
 				...(ctx.graphStore
 					? proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore, ...(ctx.courseScope ? { courseScope: ctx.courseScope } : {}) })
 					: {}),
+				...wisprFlowToolRecord(ctx),
 				...done,
 			},
 				withoutMechanics(enabled),
@@ -405,6 +414,9 @@ export interface TeacherToolContext extends PlanToolContext {
 	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput) => void;
 	/** Retained search-status seam; research dispatch is available keylessly. */
 	searchAvailable?: () => boolean;
+	/** Optional explicit course id or live course-scope resolver for Wispr Flow imports. */
+	courseId?: string | null;
+	courseScope?: GraphToolContext["courseScope"];
 }
 
 /**
@@ -469,6 +481,7 @@ export function createTeacherTools(
 			...sessionConclusionTool(ctx),
 			...paperTools(ctx, ctx.paperSource),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
+			...wisprFlowToolRecord(ctx),
 		},
 		withoutMechanics(enabled),
 		),

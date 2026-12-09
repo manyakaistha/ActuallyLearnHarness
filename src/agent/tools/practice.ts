@@ -25,6 +25,7 @@ import { createGrepTool } from "./grep.ts";
 import { jobTools, type JobToolContext } from "./jobs.ts";
 import { proberGraphTools, type GraphToolContext } from "./graph.ts";
 import { createShowImageTool } from "./show-image.ts";
+import { createWisprFlowTools } from "./wispr-flow.ts";
 import type { ChatStore } from "../../core/ports.ts";
 import { activeProblemOf } from "../../core/native-messages.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
@@ -47,6 +48,8 @@ export interface PracticeToolContext {
 	 *  Each absent context (tests) = absent from the registry. */
 	graph?: GraphToolContext;
 	jobs?: JobToolContext;
+	/** Optional explicit course id for Wispr Flow imports (falls back to graph.courseScope). */
+	courseId?: string | null;
 }
 
 /** TURN-SCOPED GATE STATE (the BKT incident, 2026-10-05): the gates used
@@ -203,6 +206,12 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 	// toggle-filtered: problem/conclude are the session; these are
 	// exceptions the doctrine says to reach for rarely.
 	const jobs = ctx.jobs ? jobTools(ctx.jobs) : null;
+	const wisprTools = Object.fromEntries(
+		createWisprFlowTools({
+			chatId: ctx.chatId,
+			courseId: ctx.courseId ?? ctx.graph?.courseScope?.()?.scope.courseId ?? null,
+		}).map((tool) => [tool.name, tool]),
+	);
 	// healToolRecord (owner, 2026-10-09 — the whitehead generalization):
 	// the standard argument heal over the WHOLE registry. problem/conclude
 	// keep their own (target-normalizing) prepareArguments as the composed
@@ -214,6 +223,7 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 		ls: createLsTool(ctx.chatId),
 		find: createFindTool(ctx.chatId),
 		grep: createGrepTool(ctx.chatId),
+		...wisprTools,
 		...(jobs?.research ? { research: jobs.research } : {}),
 		...(jobs ? { pdf: jobs.pdf! } : {}),
 		...(ctx.graph ? proberGraphTools(ctx.graph) : {}),
