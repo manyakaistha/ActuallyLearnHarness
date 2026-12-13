@@ -46,6 +46,10 @@ import { effectiveSettings, stores } from "./stores.ts";
 import { getPluginAgentContributions, getPluginHost } from "./plugins.ts";
 import { preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, type QuestionTypeResolver } from "./plugin-questions.ts";
 import { searchAvailable, searchProvider } from "./search.ts";
+import { detectPythonVisualCapabilities, runPythonVisualScript } from "./python-visual.ts";
+import { readThemeBoot } from "./theme-boot.ts";
+import { effectiveColors } from "../core/themes.ts";
+import { paletteFromTheme } from "../core/visual-theme.ts";
 import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
@@ -139,6 +143,15 @@ const jobRunner = createJobRunner({
 	// null = honestly unavailable; the dispatch-level drop (below) uses the
 	// same signal so keyless servers never see the research tool at all.
 	searchProvider,
+	pythonVisual: {
+		detectCapabilities: detectPythonVisualCapabilities,
+		runScript: runPythonVisualScript,
+	},
+	visualThemePalette: () => {
+		const boot = readThemeBoot();
+		return paletteFromTheme({ ...boot.theme, colors: effectiveColors(boot.theme, boot.appearance) });
+	},
+	visualSettings: () => effectiveSettings().agent.visual,
 });
 /** The app's ONE extraction pipeline instance — both front doors share it:
  *  quiz-triggered session runs (turn-service) and notes imports
@@ -192,8 +205,13 @@ function resolveStageProvider(role: ModelRole): string | undefined {
 }
 
 function resolveEngine(role: ModelRole): PiEngine | undefined {
-	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
-	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role])) : undefined;
+	const record = stores.settingsStore.readSettings();
+	const spec = resolveRoleSpec(role, record);
+	const slot: ModelSlotName =
+		role === "visualMaker" && record?.agent?.visual?.preferStrongModel && record?.models?.strong?.model
+			? "strong"
+			: ROLE_SLOT[role];
+	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(slot)) : undefined;
 }
 
 /** Slot policy is independent of model overrides. Read fresh per operation,

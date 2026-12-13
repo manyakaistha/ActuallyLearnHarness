@@ -1359,7 +1359,7 @@ export function Chat({
 	// Figure focus (2026-10-07): the figure card's fullscreen button — same
 	// overlay shell as mermaid, but carrying the raw svg + the card's invert
 	// state so the fullscreen view stays faithful to the toggled card.
-	const [figureFocus, setFigureFocus] = useState<{ svg: string; inverted: boolean } | { image: SessionImage } | null>(null);
+	const [figureFocus, setFigureFocus] = useState<{ svg: string; inverted: boolean; themed?: boolean } | { image: SessionImage } | null>(null);
 
 	// Overlay mirrors for the layered-Esc gate (owner 2026-10-04): the
 	// lh:kbd-abort-turn handler reads these at EVENT time — declared here
@@ -1747,7 +1747,7 @@ export function Chat({
 		<SessionMermaidContext.Provider
 			value={{
 				openMermaid: setMermaidFocus,
-				openFigure: (svg, inverted) => setFigureFocus({ svg, inverted }),
+				openFigure: (svg, inverted, opts) => setFigureFocus({ svg, inverted, ...(opts?.themed !== undefined ? { themed: opts.themed } : {}) }),
 				openImage: image => setFigureFocus({ image }),
 			}}
 		>
@@ -1915,7 +1915,7 @@ export function Chat({
 
 				{slashCommands.ui}
 				{conclusionError && <p role="alert" className="px-4 py-1 text-xs text-destructive">{conclusionError}</p>}
-				<SessionProgress chatId={chatId} {...conclusionActions} progress={sessionProgress(kind, planTree, messages, busy, practiceTarget, conclusion, paperDossier)} onSkip={sendAllowed ? title => { void prepareText(`Skip ahead to ${title}.`); } : undefined} />
+				<SessionProgress chatId={chatId} {...conclusionActions} progress={sessionProgress(kind, planTree, messages, busy || (kind === "notes" && jobs.some(j => j.kind === "visual" && j.status === "running")), practiceTarget, conclusion, paperDossier)} onSkip={sendAllowed ? title => { void prepareText(`Skip ahead to ${title}.`); } : undefined} />
 				{kind !== "notes" && <div className="flex justify-end px-4 py-1"><button type="button" data-testid="chat-make-handout" className="text-xs text-primary hover:underline" onClick={() => window.dispatchEvent(new CustomEvent("lh:handout-open", { detail: { chatId } }))}>Make handout</button></div>}
 				{kind === "notes" && <div className="flex shrink-0 flex-wrap gap-3 border-b border-border/50 px-4 py-1.5 text-xs">
 					<button type="button" disabled={!sendAllowed || busy} onClick={() => { void prepareText("Go deeper on the most important concept in these notes, with a worked example."); }} className="text-primary disabled:opacity-40">Go deeper</button>
