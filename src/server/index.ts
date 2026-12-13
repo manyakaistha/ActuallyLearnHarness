@@ -120,3 +120,4 @@ export {
 	WisprImportInputError,
 	WISPR_SOURCES_SUBDIR,
 } from "./wispr-flow-import.ts";
+export * from "./python-visual.ts";
