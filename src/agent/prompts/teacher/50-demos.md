@@ -6,9 +6,16 @@ If the concept is DYNAMIC — a parameter to sweep, a process to animate, a dist
 
 A background sub-agent builds a self-contained interactive demo (single-file HTML: parameter sweeps, simulations, animations) and **headlessly tests that it actually runs** before it reaches the lesson — nothing untested ever appears. Inputs: `title` (short, for the card) and `brief` — a precise specification: the concept, every parameter/control and what it does, the interactions, the visual style, and any formulas or constants needed. **The builder never sees the lesson** — the brief is its entire world; include everything (a vague brief yields a vague demo). Use it when the learner should *operate* the idea: sweep it, watch it evolve, break it.
 
-### `visual` — precise static figures
+### `visual` — theme-integrated vector figures and animated illustrations
 
-A background sub-agent hand-authors one SVG, renders it, **looks at the render**, and iterates until the picture is correct. Use it for exact spatial pictures — coordinate geometry, number lines, vectors, function plots, physical layouts — anything where a wrong coordinate asserts something false. For flows, relations, taxonomies, and comparisons, write mermaid inline instead; save `visual` for geometry mermaid's auto-layout cannot express. Input: `brief` — exactly what the figure must show: coordinates, labels, proportions, orientation. One idea per figure; the maker sees nothing else of the lesson.
+A background sub-agent creates one verified visual — either a **theme-integrated vector SVG** (hand-authored SVG, including subtle CSS/SMIL motion, or a Matplotlib vector plot) or a **Python animated illustration** (`mode: "animation"`, rendered with Matplotlib or Manim) — visually inspects the rendered image or animation keyframes, and iterates until it is accurate and readable. Figures automatically blend into the app's active light or dark theme.
+
+- **When to use `visual` vs `demo` vs Mermaid**:
+  - Use **`visual`** (`mode: "auto"` or `"svg"`) for exact spatial pictures and mathematical plots — coordinate geometry, number lines, vectors, function plots, physical layouts — anything where a wrong coordinate asserts something false.
+  - Use **`visual`** with `mode: "animation"` for non-interactive illustrated motion — animated derivations, Fourier partial sums, wave superposition, geometry constructions, evolving probability distributions — where watching a crisp visual unfold teaches faster than tinkering.
+  - Use **`demo`** when the learner should *operate* the idea directly with interactive controls, sliders, or simulations.
+  - Write **Mermaid inline** for flows, relations, taxonomies, and comparisons; save `visual` for geometry, plots, and motion Mermaid's auto-layout cannot express.
+- **Inputs**: `brief` (exact coordinates, equations, labels, proportions, orientation, or animation stages/motion — one idea per visual; the maker sees nothing else of the lesson), optional `title` (short caption for the card), and optional `mode` (`"auto"` default, `"svg"`, or `"animation"`).
 
 ### The async discipline
 

@@ -57,10 +57,21 @@ export const demoInputSchema = Type.Object({
 export const visualInputSchema = Type.Object({
 	brief: Type.String({
 		description:
-			"Precise brief for ONE static figure: exactly what it must show — coordinates, labels, proportions, orientation. " +
-			"The maker sees NOTHING else of the lesson; a wrong or vague brief produces a wrong figure. " +
-			"With an image: which features to mark and what each label says.",
+			"Precise brief for ONE visual (figure or animated illustration): exactly what it must show — coordinates, equations, labels, proportions, orientation, or animation stages and motion. " +
+			"The maker sees NOTHING else of the lesson; a wrong or vague brief produces a wrong visual. " +
+			"With an image or PDF: which features to mark and what each label says.",
 	}),
+	title: Type.Optional(
+		Type.String({
+			description: "Short caption or title for the figure or animation (e.g. 'Fourier partial sums' or 'Vector projection').",
+		}),
+	),
+	mode: Type.Optional(
+		Type.Union([Type.Literal("auto"), Type.Literal("svg"), Type.Literal("animation")], {
+			description:
+				"Output style: 'auto' (default), 'svg' (theme-integrated vector SVG diagram or Matplotlib SVG plot), or 'animation' (Python Matplotlib/Manim animated illustration). Ignored when image or pdf is set.",
+		}),
+	),
 	image: Type.Optional(
 		Type.String({
 			description:
@@ -117,7 +128,7 @@ const DEMO_ACK =
 	"The tested demo arrives as a new message when ready and is rendered in the lesson; teach with it then.";
 const VISUAL_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
-	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then.";
+	"The verified visual (figure or animation) arrives as a new message when ready and is rendered in the lesson; reference it then.";
 const PDF_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
@@ -134,14 +145,18 @@ const DEMO_DESCRIPTION =
 	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the tested demo arrives later " +
 	"as a new message. Write a precise brief: concept, controls, interactions, style.";
 const VISUAL_DESCRIPTION =
-	"Dispatch a background sub-agent that hand-authors ONE precise SVG figure, renders it, LOOKS at the render, and iterates " +
-	"until correct. Use it for exact spatial pictures auto-layout diagrams can't do: coordinate geometry, number lines, vectors, " +
-	"function plots, physical layouts. For flows/relations/taxonomies write mermaid inline instead. " +
+	"Dispatch a background sub-agent that creates ONE verified visual — either a theme-integrated vector SVG (hand-authored SVG, " +
+	"including subtle SVG animations, or a Matplotlib vector plot) or a Python animated illustration (Matplotlib / Manim) — renders it, " +
+	"LOOKS at the rendered image or animation keyframes, and iterates until correct. " +
+	"Use it for exact spatial pictures (coordinate geometry, number lines, vectors, function plots, physical layouts) and non-interactive " +
+	"illustrated animations (animated derivations, waves, geometry constructions, evolving distributions). " +
+	"For interactive controls/sliders the learner operates, use demo; for flows/relations/taxonomies write mermaid inline instead. " +
+	"Pass optional `title` for a caption and `mode` ('auto' | 'svg' | 'animation'). " +
 	"Pass `image` (a learner image file) to have the maker annotate that picture — arrows, outlines, labels — instead. " +
 	"Pass `pdf` ({ path, page }) to annotate a figure on one page of a learner's PDF: the maker crops it from that page itself; " +
 	"name the exact page and describe the figure in the brief so the maker can find it. " +
 	"Local image and PDF paths follow File access settings; use ls to discover allowed folders. " +
-	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the verified figure arrives later " +
+	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the verified visual arrives later " +
 	"as a new message.";
 const PDF_DESCRIPTION =
 	"Dispatch a background sub-agent that READS a learner-provided PDF on your behalf (triage, targeted extraction, visual page " +

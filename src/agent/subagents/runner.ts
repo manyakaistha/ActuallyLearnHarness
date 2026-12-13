@@ -28,10 +28,11 @@ import * as path from "node:path";
 import type { ModelRole } from "../../../config.ts";
 import { ROLE_SLOT, modelsNotConfigured, type ModelSlotName, type ProviderKeyMissing } from "../../core/settings.ts";
 import type { ChatStore, JobStore } from "../../core/ports.ts";
+import type { VisualThemePalette } from "../../core/visual-theme.ts";
 import { runDemoBuilder } from "./demo-builder.ts";
 import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
-import { runVisualMaker } from "./visual-maker.ts";
+import { runVisualMaker, type PythonVisualPort } from "./visual-maker.ts";
 import { loadLearnerImage, type LearnerImage } from "../tools/learner-image.ts";
 import { loadPdfFigureSource, type PdfFigureSource } from "../tools/pdf-figure.ts";
 
@@ -96,6 +97,12 @@ export interface JobRunnerDeps {
 	 *  Injected because the agent layer may not read the key store; absent
 	 *  in tests that inject engines directly (test engines never owe a key). */
 	providerKeyMissing?: (provider: string, tier: ModelSlotName) => ProviderKeyMissing | null;
+	/** Injected server-side Python visual runner port (Matplotlib / Manim). */
+	pythonVisual?: PythonVisualPort;
+	/** Resolve the learner's active visual theme palette fresh per visual job. */
+	visualThemePalette?: () => VisualThemePalette;
+	/** Resolve visual feature toggles (theme-aware SVGs, Python animations) fresh per job. */
+	visualSettings?: () => { themeAwareSvg: boolean; pythonAnimations: boolean };
 }
 
 export interface JobRunner {
@@ -458,8 +465,12 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 		const input = (passedInput ?? resolveInput(job, passedInput)) as VisualToolInput | undefined;
 		const brief = typeof input?.brief === "string" ? input.brief : "";
+		const title = typeof input?.title === "string" && input.title.trim() ? input.title.trim() : undefined;
+		const mode = input?.mode === "svg" || input?.mode === "animation" || input?.mode === "auto" ? input.mode : undefined;
 		const imagePath = typeof input?.image === "string" ? input.image : undefined;
 		const pdfInput = input?.pdf && typeof input.pdf.path === "string" && typeof input.pdf.page === "number" ? input.pdf : undefined;
+		const themePalette = deps.visualThemePalette?.();
+		const visualSettings = deps.visualSettings?.();
 
 		try {
 			// Annotation (issue #363): the learner image is read once, here,
@@ -479,15 +490,28 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 					jobStore.updateJob(jobId, { activity: `rendering page ${pdfInput.page}` });
 					pdf = await loadPdfFigureSource(pdfInput.path, pdfInput.page, loop.abortSignal, job.chatId);
 				}
-				jobStore.updateJob(jobId, { activity: pdf ? "finding figure" : image ? "annotating image" : "drawing figure" });
+				jobStore.updateJob(jobId, {
+					activity: pdf
+						? "finding figure"
+						: image
+							? "annotating image"
+							: mode === "animation"
+								? "creating animation"
+								: "drawing figure",
+				});
 				result = await runVisualMaker(
-					{ brief, image, pdf },
+					{ brief, title, mode, image, pdf },
 					{
 						engine: model,
 						abortSignal: loop.abortSignal,
 						chatId: loop.chatId,
 						onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
 						onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
+						...(themePalette ? { themePalette } : {}),
+						...(visualSettings
+							? { themeAwareSvg: visualSettings.themeAwareSvg, pythonAnimations: visualSettings.pythonAnimations }
+							: {}),
+						...(deps.pythonVisual ? { pythonVisual: deps.pythonVisual } : {}),
 					},
 				);
 				annotated = image ?? (result.image ? pdf?.imageFor(result.image.snapshotId) : undefined);
@@ -504,7 +528,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			if (loop.abortSignal.aborted) return;
 			const reason = err instanceof Error ? err.message : String(err);
 			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
-			await finishJob(jobId, { svg: "", notes: `FAILED: ${reason}` });
+			await finishJob(jobId, { svg: "", ...(title ? { title } : {}), notes: `FAILED: ${reason}` });
 		}
 	}
 
@@ -558,7 +582,7 @@ function isDemoFailure(result: DemoResult): boolean {
 }
 
 function isVisualFailure(result: VisualResult): boolean {
-	return typeof result.svg !== "string" || result.svg.length === 0;
+	return isSubagentFailure("visual", result);
 }
 
 /** The pdf-reader's failure brief (mirrors the research failure shape). */

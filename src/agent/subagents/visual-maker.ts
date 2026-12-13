@@ -7,32 +7,39 @@ import { piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
 import { createWorkerRequestScope } from "../worker-request-admission.ts";
-import type { VisualResult } from "../../core/contracts.ts";
+import type { VisualGenerator, VisualMediaAsset, VisualMode, VisualResult } from "../../core/contracts.ts";
+import {
+	formatSvgThemePromptGuide,
+	isThemeAwareVisual,
+	LIGHT_VISUAL_PALETTE,
+	prepareSvgForRaster,
+	type VisualThemePalette,
+} from "../../core/visual-theme.ts";
 import type { LearnerImage } from "../tools/learner-image.ts";
 import type { PdfFigureImage, PdfFigureSource } from "../tools/pdf-figure.ts";
 import { embedLearnerImage, LEARNER_IMAGE_HREF } from "../../core/learner-image-svg.ts";
 import { annotationPlacementProblem } from "./annotation-svg.ts";
-import { getHeadless, type HeadlessApi } from "./headless.ts";
+import { getHeadless, realHeadless, type HeadlessApi } from "./headless.ts";
 
 /**
- * The visual-maker sub-agent (vision §2.5): authors ONE precise SVG from a
- * brief, renders it to a PNG with the same rasterizer the transcript
- * will use, LOOKS at the
- * result, and iterates until correct — a direct port of the vault POC's
- * svg-maker doctrine ("the one rule that matters: verify by looking").
+ * The visual-maker sub-agent (vision §2.5): authors ONE precise visual from a
+ * brief — either a theme-integrated vector SVG (hand-authored SVG or Matplotlib
+ * SVG) or a Python animated illustration (Matplotlib / Manim) — renders it,
+ * LOOKS at the result (or animation keyframes), and iterates until correct — a
+ * direct port of the vault POC's svg-maker doctrine ("the one rule that matters:
+ * verify by looking").
  *
- * LOOP SHAPE (decided in the W6 brief): hand-rolled with generateText + a
- * messages array, because the loop must feed an IMAGE back to the model after
- * each render. write_svg / render_svg are declared WITHOUT execute — when the
- * model calls them generateText stops with the tool calls, and this loop
+ * LOOP SHAPE (decided in the W6 brief): hand-rolled with streamOnce + a
+ * messages array, because the loop must feed rendered IMAGEs back to the model
+ * after each render or Python run. Tools are declared WITHOUT execute — when
+ * the model calls them streamOnce stops with the tool calls, and this loop
  * appends the tool results itself, followed by a user message containing the
- * rendered PNG as a file part ("Here is the current render"). ToolLoopAgent's
- * execute-tool plumbing can't express that image-in-the-loop shape cleanly.
+ * rendered PNG(s) ("Here is the current render" / keyframes).
  *
  * Doctrine enforcement in code: if the model tries to finish while the
  * current SVG has never been rendered (or changed since its last render), the
- * loop renders it anyway, shows the image, and asks the model to look before
- * finishing. Nothing is delivered without having been looked at.
+ * loop renders it anyway, shows the image (when vision is supported), and asks
+ * the model to look before finishing. Nothing is delivered without verification.
  *
  * Failure semantics mirror the demo-builder: { svg: "", notes: "FAILED: …" }.
  *
@@ -47,8 +54,46 @@ import { getHeadless, type HeadlessApi } from "./headless.ts";
  * shown back), and annotates the crop exactly as in image mode.
  */
 
+export type PythonVisualEnginePort = "matplotlib_svg" | "matplotlib_animation" | "manim";
+
+export interface PythonVisualCapabilitiesPort {
+	available: boolean;
+	matplotlib: boolean;
+	numpy: boolean;
+	pillow: boolean;
+	manim: boolean;
+	ffmpeg: boolean;
+}
+
+export interface PythonVisualPort {
+	detectCapabilities(): Promise<PythonVisualCapabilitiesPort>;
+	runScript(input: {
+		engine: PythonVisualEnginePort;
+		code: string;
+		palette: VisualThemePalette;
+		timeoutMs?: number;
+		abortSignal?: AbortSignal;
+		onActivity?: (line: string) => void;
+	}): Promise<
+		| { ok: true; engine: "matplotlib_svg"; svg: string; previewPngBase64: string; stdout: string; stderr: string }
+		| {
+				ok: true;
+				engine: "matplotlib_animation" | "manim";
+				media: VisualMediaAsset;
+				keyframes: Array<{ label: string; pngBase64: string }>;
+				stdout: string;
+				stderr: string;
+		  }
+		| { ok: false; engine: PythonVisualEnginePort; error: string; stdout: string; stderr: string }
+	>;
+}
+
 export interface VisualMakerInput {
 	brief: string;
+	/** Optional short caption/title for the figure or animation. */
+	title?: string;
+	/** Requested output style: "auto", "svg", or "animation". Ignored for image/pdf annotations. */
+	mode?: VisualMode;
 	/** The learner image to annotate, already bounded for storage. */
 	image?: LearnerImage;
 	/** A page of the learner's PDF to crop a figure from and annotate. */
@@ -73,19 +118,27 @@ export interface VisualMakerOptions {
 	onUsage?: (usage: Usage) => void;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
+	/** Active learner theme palette for theme-integrated SVGs & Python visuals (defaults to LIGHT_VISUAL_PALETTE). */
+	themePalette?: VisualThemePalette;
+	/** Whether non-annotated SVGs should use semantic `--lh-*` theme tokens (defaults to true). */
+	themeAwareSvg?: boolean;
+	/** Whether Python Matplotlib/Manim visuals may be used when available (defaults to true). */
+	pythonAnimations?: boolean;
+	/** Injected server-side Python visual runner port (agent layer never imports src/server). */
+	pythonVisual?: PythonVisualPort;
 }
 
-const INSTRUCTIONS = `You are a visual maker — a diagram author + renderer for precise, spatial figures. You
-receive a brief describing ONE idea that needs exact placement (coordinate geometry, number lines,
-vectors, function plots, physical layouts — things auto-layout diagrams cannot express), and you return
-ONE clean, correct SVG. You never see the lesson; the brief is everything you know.
+const BASE_INSTRUCTIONS = `You are a visual maker — a diagram author + renderer for precise, spatial figures and illustrated animations. You
+receive a brief describing ONE idea that needs exact placement or motion (coordinate geometry, number lines,
+vectors, function plots, physical layouts, animated derivations — things auto-layout diagrams cannot express),
+and you return ONE clean, correct visual. You never see the lesson; the brief is everything you know.
 
 You do NOT decide what idea to show — the teacher already decided. Your job is faithful, precise
 composition, and above everything CORRECTNESS: the picture must not assert anything false. A right-angle
 mark on the wrong corner, a vector pointing the wrong way, a point plotted at the wrong coordinate is a
 failure even if it renders cleanly.
 
-Your three tools:
+Your core SVG tools:
 - write_svg({ svg }) — write the complete <svg>…</svg> source (overwrites the previous version).
 - edit_svg({ old_text, new_text }) — a surgical exact-match replacement in the current SVG:
   old_text must appear EXACTLY ONCE; it is replaced by new_text. Call write_svg first. For anything
@@ -94,28 +147,80 @@ Your three tools:
   message right after the tool result.
 
 THE ONE RULE THAT MATTERS MOST: verify by looking. You are done only when you have LOOKED at the
-rendered PNG and confirmed it is true to the brief. Rendering success only proves the SVG parsed; it
-says nothing about whether the geometry is right or the picture is readable. When you look:
+rendered PNG (or animation keyframes) and confirmed it is true to the brief. Rendering success only proves
+the source parsed; it says nothing about whether the geometry is right or the picture is readable. When you look:
 
 - Is every coordinate, angle, direction, and proportion actually correct? Re-derive the geometry if unsure.
-- Are labels placed clearly, not overlapping lines or each other?
-- Is anything clipped by the viewBox, too small to read, or cramped?
-- Would a learner instantly read the intended idea from this picture alone?
+- Are labels placed clearly, not overlapping lines, curves, or each other?
+- Is anything clipped by the viewBox/axes, too small to read, or cramped?
+- Would a learner instantly read the intended idea from this visual alone?
 
 Workflow: plan the coordinate space (viewBox + margins, nothing touching the edges) → write_svg →
 render_svg → LOOK critically → fix (edit_svg for one-spot fixes, write_svg otherwise) and re-render
-until correct and clean. Never finish without having looked at a render of your FINAL SVG.
+until correct and clean. Never finish without having looked at a render of your FINAL visual.
 
-SVG requirements:
+Your FINAL message: 1-2 sentences of notes for the teacher (what the visual shows, any caveats) —
+NEVER the SVG or Python source itself. If you genuinely cannot make a correct visual of the brief, say
+exactly that in your final message and why.`;
+
+const LEGACY_SVG_REQUIREMENTS = `SVG requirements:
 - A complete <svg> with explicit width/height AND a matching viewBox.
 - White background (<rect> or style), dark strokes, sans-serif labels at generous sizes.
 - One idea, fewest elements — sparse and large beats busy and tiny.
 - Draw only what the brief specifies; never invent data, values, or shapes to fill space.
-- Plain, clean styling: at most one accent color. An explanatory diagram, not art.
+- Plain, clean styling: at most one accent color. An explanatory diagram, not art.`;
 
-Your FINAL message: 1-2 sentences of notes for the teacher (what the figure shows, any caveats) —
-NEVER the SVG source itself. If you genuinely cannot make a correct picture of the brief, say exactly
-that in your final message and why.`;
+function buildThemeSvgInstructions(palette: VisualThemePalette): string {
+	return [
+		"THEME-INTEGRATED SVG REQUIREMENTS:",
+		`- Include \`data-theme-aware="true"\` on the root \`<svg>\` element, with explicit \`width\`, \`height\`, and matching \`viewBox\`.`,
+		"- Keep the canvas background transparent (do NOT paint a solid white or opaque background `<rect>`) so the figure sits seamlessly on the app's card surface in both light and dark modes.",
+		"- Style all strokes, fills, text, axes, and callouts using semantic CSS variables: `var(--lh-fg)`, `var(--lh-muted)`, `var(--lh-accent)`, `var(--lh-surface)`, `var(--lh-border)`, `var(--lh-success)`, `var(--lh-warning)`, `var(--lh-error)`, `var(--lh-font)`, `var(--lh-font-mono)`.",
+		"- One idea, fewest elements — sparse and large beats busy and tiny. Generous font sizes and clean margins so nothing clips.",
+		"- Draw only what the brief specifies; never invent data, values, or shapes to fill space.",
+		"- Subtle CSS `@keyframes` or SMIL `<animate>` / `<animateTransform>` motion is welcome in SVG diagrams when gentle motion clarifies the idea (ensure the static first frame also reads clearly).",
+		"",
+		formatSvgThemePromptGuide(palette),
+	].join("\n");
+}
+
+function buildPythonVisualInstructions(engines: PythonVisualEnginePort[], palette: VisualThemePalette): string {
+	const engineLines: string[] = [];
+	if (engines.includes("matplotlib_svg")) {
+		engineLines.push(
+			"- `matplotlib_svg`: exact mathematical/statistical plots, vector fields, contours, and precision function graphs exported as clean transparent SVG. `lh_theme.apply_theme(plt, transparent=True)` is auto-applied; save to `LH_OUTPUT_SVG` (or leave the active Matplotlib figure open and the runner saves it automatically).",
+		);
+	}
+	if (engines.includes("matplotlib_animation")) {
+		engineLines.push(
+			"- `matplotlib_animation`: animated plots and dynamic mathematical illustrations via `matplotlib.animation.FuncAnimation`. `lh_theme.apply_theme(plt, transparent=False)` is auto-applied (surface backdrop `LH_SURFACE`). Call `save_animation(anim, fps=24, dpi=150)` (or bind your `FuncAnimation` to a top-level `anim` variable). Keep animations crisp and concise (3–8 seconds, ~60–180 frames).",
+		);
+	}
+	if (engines.includes("manim")) {
+		engineLines.push(
+			"- `manim`: clean mathematical motion graphics and geometric derivations (`from manim import *`). Define one `Scene` subclass and set `self.camera.background_color = LH_SURFACE` inside `construct(self)` so it matches the app theme seamlessly; use `LH_FG`, `LH_MUTED`, `LH_ACCENT`, `LH_SUCCESS`, `LH_WARNING`, `LH_ERROR` for strokes and labels.",
+		);
+	}
+
+	return [
+		"PYTHON VISUAL TOOL (`run_python_visual`):",
+		"You also have `run_python_visual({ engine, code })` for exact numerical plotting and animated illustrations.",
+		`Available engines in this environment: ${engines.map((e) => `\`${e}\``).join(", ")}.`,
+		...engineLines,
+		"",
+		"Pre-installed helper module `lh_theme` (import directly in your script):",
+		"```python",
+		"from lh_theme import (",
+		"    LH_THEME, LH_BG, LH_SURFACE, LH_BORDER, LH_FG, LH_MUTED,",
+		"    LH_ACCENT, LH_SUCCESS, LH_WARNING, LH_ERROR, LH_CODE,",
+		"    LH_OUTPUT_SVG, LH_OUTPUT_VIDEO, apply_theme, save_animation,",
+		")",
+		"```",
+		`Active theme mode: \`${palette.mode}\` (surface \`${palette.surface}\`, text \`${palette.text}\`, accent \`${palette.accent}\`).`,
+		"- On success, `matplotlib_svg` returns a preview PNG and animations return start/middle/end keyframes for visual inspection. Inspect them critically; fix clipping, overlap, or math errors and re-run if needed.",
+		"- If a Python script fails or a clean hand-authored SVG is simpler and sharper, you may switch to `write_svg` + `render_svg` at any time.",
+	].join("\n");
+}
 
 const IMAGE_INSTRUCTIONS = `ANNOTATING THE LEARNER'S IMAGE — this brief comes with one of the learner's own pictures. Your
 figure is that picture with marks on it, not a new drawing:
@@ -148,10 +253,20 @@ const PDF_INSTRUCTIONS = `FINDING THE FIGURE ON A PDF PAGE — the picture you w
 - If the figure the brief names is not on this page, write no SVG: finish with notes saying so and what
   the page shows instead.`;
 
+const TEXT_ONLY_NOTE =
+	"NOTE: This model does not accept image inputs, so rasterized previews and animation keyframes cannot be shown back. " +
+	"Double-check every coordinate, label placement, viewBox bound, and syntax detail carefully before finishing.";
+
+export interface VisualToolsMode {
+	pdf?: boolean;
+	pythonEngines?: PythonVisualEnginePort[];
+}
+
 /** The wire declarations (pi-ai Tool, TypeBox parameters): this loop owns
- *  execution itself — write/edit dispatch inline below, render feeds the
+ *  execution itself — write/edit/python dispatch inline below, render feeds the
  *  image-in-the-loop message — so the declarations carry no execute. */
-export function createVisualTools(mode: { pdf?: boolean } = {}): Record<string, Tool> {
+export function createVisualTools(mode: VisualToolsMode = {}): Record<string, Tool> {
+	const pythonEngines = mode.pdf ? [] : (mode.pythonEngines ?? []);
 	return {
 		...(mode.pdf
 			? {
@@ -192,11 +307,48 @@ export function createVisualTools(mode: { pdf?: boolean } = {}): Record<string, 
 			description: "Render the current SVG to a PNG and show it to you for inspection. No arguments.",
 			parameters: Type.Object({}),
 		},
+		...(pythonEngines.length > 0
+			? {
+					run_python_visual: {
+						name: "run_python_visual",
+						description:
+							"Execute a self-contained Python script using `lh_theme` and Matplotlib or Manim to produce a vector SVG plot " +
+							"(`matplotlib_svg`) or animated illustration (`matplotlib_animation` / `manim`). " +
+							"On success, a preview PNG or keyframe images follow in the next message for visual inspection.",
+						parameters: Type.Object({
+							engine:
+								pythonEngines.length === 1
+									? Type.Literal(pythonEngines[0]!, { description: "Python rendering engine to execute." })
+									: Type.Union(
+											pythonEngines.map((e) => Type.Literal(e)),
+											{ description: `Python rendering engine to execute (${pythonEngines.join(" | ")}).` },
+										),
+							code: Type.String({
+								description: "Complete self-contained Python script using `lh_theme` and Matplotlib or Manim.",
+							}),
+						}),
+					},
+				}
+			: {}),
 	};
+}
+
+function availablePythonEngines(caps: PythonVisualCapabilitiesPort | null): PythonVisualEnginePort[] {
+	if (!caps?.available) return [];
+	const engines: PythonVisualEnginePort[] = [];
+	if (caps.matplotlib) {
+		engines.push("matplotlib_svg", "matplotlib_animation");
+	}
+	if (caps.manim) {
+		engines.push("manim");
+	}
+	return engines;
 }
 
 const LOOK_MESSAGE =
 	"Here is the current render of your SVG — inspect it critically (geometry, labels, clipping, readability):";
+const KEYFRAMES_LOOK_MESSAGE =
+	"Here are sampled keyframes from your rendered animation — inspect every frame critically (math accuracy, labels, clipping, contrast, motion progression):";
 const cropLookMessage = (width: number, height: number) =>
 	`Here is your crop (${width}×${height} px) — check it holds the whole figure the brief names, with nothing cut off:`;
 const UNLOOKED_FINISH_MESSAGE =
@@ -205,17 +357,40 @@ const UNLOOKED_FINISH_MESSAGE =
 export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerOptions = {}): Promise<VisualResult> {
 	const headless = opts.headless ?? getHeadless();
 	const brief = input.brief.trim() || "(no brief)";
+	const title = input.title?.trim() ? input.title.trim() : undefined;
 	const pdf = input.pdf;
 	const maxIterations = opts.maxIterations;
 
-	const reason = headless.unavailableReason();
+	// Native SVG rendering (@resvg/resvg-js) and local Python visuals do not
+	// require Chrome or Electron's browser service. Honor unavailableReason()
+	// only when a caller injected a custom/stub headless implementation.
+	const reason = headless !== realHeadless ? headless.unavailableReason() : null;
 	if (reason) {
-		return { svg: "", notes: `FAILED: ${reason}` };
+		return { svg: "", ...(title ? { title } : {}), notes: `FAILED: ${reason}` };
 	}
 
-	const tools = createVisualTools({ pdf: Boolean(pdf) });
+	const isAnnotation = Boolean(input.image || pdf);
+	const mode: VisualMode = isAnnotation ? "svg" : (input.mode ?? "auto");
+	const palette = opts.themePalette ?? LIGHT_VISUAL_PALETTE;
+	const themeAwareSvg = !isAnnotation && (opts.themeAwareSvg ?? true);
+	const pythonAnimationsEnabled = !isAnnotation && (opts.pythonAnimations ?? true);
+
+	let pythonCaps: PythonVisualCapabilitiesPort | null = null;
+	if (pythonAnimationsEnabled && opts.pythonVisual) {
+		try {
+			pythonCaps = await opts.pythonVisual.detectCapabilities();
+		} catch {
+			pythonCaps = null;
+		}
+	}
+	const pythonEngines = availablePythonEngines(pythonCaps);
+	const pythonAvailable = pythonEngines.length > 0;
+	const hasPythonAnimationEngine = pythonEngines.includes("matplotlib_animation") || pythonEngines.includes("manim");
+
+	const tools = createVisualTools({ pdf: Boolean(pdf), ...(pythonAvailable ? { pythonEngines } : {}) });
 	const toolDeclarations = Object.values(tools);
 	const engine = opts.engine ?? piEngineFor("visualMaker");
+	const supportsVision = Array.isArray(engine.model.input) ? engine.model.input.includes("image") : true;
 	// BYOK (owner, 2026-09-22): the level rides the injected engine — no
 	// factory pin to consult (engine.level is the resolved/clamped value).
 	const reasoning = engine.level;
@@ -223,37 +398,85 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	const capture = createBackgroundCapture({ role: "visualMaker", runId: sessionId, sourceId: opts.chatId });
 	/** The picture being annotated; in PDF mode crop_page replaces it. */
 	let learnerImage: LearnerImage | PdfFigureImage | undefined = input.image ?? pdf?.pageImage;
-	const systemPrompt = pdf
-		? `${INSTRUCTIONS}\n\n${IMAGE_INSTRUCTIONS}\n\n${PDF_INSTRUCTIONS}`
-		: learnerImage
-			? `${INSTRUCTIONS}\n\n${IMAGE_INSTRUCTIONS}`
-			: INSTRUCTIONS;
-	const prompt = [
+
+	const systemParts = [BASE_INSTRUCTIONS];
+	if (isAnnotation) {
+		systemParts.push(LEGACY_SVG_REQUIREMENTS, IMAGE_INSTRUCTIONS);
+		if (pdf) systemParts.push(PDF_INSTRUCTIONS);
+	} else {
+		systemParts.push(themeAwareSvg ? buildThemeSvgInstructions(palette) : LEGACY_SVG_REQUIREMENTS);
+		if (pythonAvailable) {
+			systemParts.push(buildPythonVisualInstructions(pythonEngines, palette));
+		}
+	}
+	if (!supportsVision) {
+		systemParts.push(TEXT_ONLY_NOTE);
+	}
+	const systemPrompt = systemParts.join("\n\n");
+
+	const promptLines: string[] = [
 		pdf
 			? "Brief for ONE annotated figure from the learner's PDF (from the teacher, verbatim — it is everything you know):"
 			: learnerImage
 				? "Brief for ONE annotated image (from the teacher, verbatim — it is everything you know):"
-				: "Brief for ONE precise figure (from the teacher, verbatim — it is everything you know):",
+				: mode === "animation"
+					? "Brief for ONE animated illustration (from the teacher, verbatim — it is everything you know):"
+					: "Brief for ONE precise figure (from the teacher, verbatim — it is everything you know):",
+		...(title ? [`Title/caption: ${title}`] : []),
 		brief,
 		"",
-		...(pdf && learnerImage
-			? [
-					`Page ${pdf.page} of the learner's PDF follows: ${learnerImage.width}×${learnerImage.height} px. Find the figure the brief names, then crop_page to it — or, if it fills the page, place the whole page with <image href="${LEARNER_IMAGE_HREF}" … width="${learnerImage.width}" height="${learnerImage.height}"/>.`,
-				]
-			: learnerImage
-				? [
-						`The learner's image follows: ${learnerImage.width}×${learnerImage.height} px. Place it with <image href="${LEARNER_IMAGE_HREF}" … width="${learnerImage.width}" height="${learnerImage.height}"/>.`,
-					]
-				: []),
-		"Author the SVG, render it, look at it, iterate until correct, then finish with your notes.",
-	].join("\n");
+	];
+
+	if (pdf && learnerImage) {
+		promptLines.push(
+			`Page ${pdf.page} of the learner's PDF follows: ${learnerImage.width}×${learnerImage.height} px. Find the figure the brief names, then crop_page to it — or, if it fills the page, place the whole page with <image href="${LEARNER_IMAGE_HREF}" … width="${learnerImage.width}" height="${learnerImage.height}"/>.`,
+			"Author the SVG, render it, look at it, iterate until correct, then finish with your notes.",
+		);
+	} else if (learnerImage) {
+		promptLines.push(
+			`The learner's image follows: ${learnerImage.width}×${learnerImage.height} px. Place it with <image href="${LEARNER_IMAGE_HREF}" … width="${learnerImage.width}" height="${learnerImage.height}"/>.`,
+			"Author the SVG, render it, look at it, iterate until correct, then finish with your notes.",
+		);
+	} else if (mode === "animation") {
+		if (hasPythonAnimationEngine) {
+			promptLines.push(
+				"Requested mode: animation. Prefer `run_python_visual` (`matplotlib_animation` or `manim`) to create a smooth, theme-matched animated illustration, inspect the keyframes, iterate until correct, then finish with your notes.",
+			);
+		} else {
+			promptLines.push(
+				"Requested mode: animation (no Python animation engine is available here). Author a clean theme-aware SVG with gentle CSS `@keyframes` or SMIL `<animate>` motion if helpful (or a clear static diagram), render it, inspect it, then finish with your notes.",
+			);
+		}
+	} else if (mode === "svg") {
+		promptLines.push(
+			pythonEngines.includes("matplotlib_svg")
+				? "Requested mode: svg. Author a crisp vector SVG (with `write_svg`, or `run_python_visual` with `matplotlib_svg` for exact numerical plots), inspect the render, iterate until correct, then finish with your notes."
+				: "Requested mode: svg. Author the SVG, render it, look at it, iterate until correct, then finish with your notes.",
+		);
+	} else {
+		promptLines.push(
+			pythonAvailable
+				? "Author a crisp theme-aware SVG (or use `run_python_visual` for exact Matplotlib plots or Python animations when motion clearly serves the brief), inspect the render/keyframes, iterate until correct, then finish with your notes."
+				: "Author the SVG, render it, look at it, iterate until correct, then finish with your notes.",
+		);
+	}
+	const prompt = promptLines.join("\n");
 
 	let messages: Message[] = [{ role: "user", content: prompt, timestamp: Date.now() }];
 	if (learnerImage) {
+		if (!supportsVision) {
+			return { svg: "", ...(title ? { title } : {}), notes: "FAILED: annotating an image requires a vision-capable model." };
+		}
 		const shown = await processImage(Buffer.from(learnerImage.data, "base64"), learnerImage.mimeType, {
 			resizeOptions: engine.model.inputLimits?.images?.resize,
 		});
-		if (!shown.ok) return { svg: "", notes: `FAILED: showing the learner's image to the maker failed — ${shown.message}` };
+		if (!shown.ok) {
+			return {
+				svg: "",
+				...(title ? { title } : {}),
+				notes: `FAILED: showing the learner's image to the maker failed — ${shown.message}`,
+			};
+		}
 		messages = [
 			{
 				role: "user",
@@ -265,18 +488,30 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			},
 		];
 	}
-	/** Render-only embedding; persisted SVGs keep the small placeholder. */
-	const embed = (svg: string): string => learnerImage ? embedLearnerImage(svg, learnerImage) : svg;
-	const render = (svg: string) => headless.renderSvg(embed(svg), learnerImage ? { nativeOnly: true } : undefined);
+
+	/** Render-only embedding/token resolution; persisted SVGs keep placeholders and CSS tokens. */
+	const render = (svg: string): Promise<Buffer> => {
+		if (learnerImage) {
+			return headless.renderSvg(embedLearnerImage(svg, learnerImage), { nativeOnly: true });
+		}
+		const prepared = prepareSvgForRaster(svg, palette);
+		return headless.renderSvg(prepared.svg, { background: prepared.background });
+	};
+
 	/** Image mode: the problem with an SVG that doesn't place the picture
 	 *  exactly once (null = fine, and always fine without an image). */
 	const placementProblem = (svg: string): string | null => {
 		if (!learnerImage) return null;
 		return annotationPlacementProblem(svg, learnerImage.width, learnerImage.height);
 	};
+
 	let currentSvg: string | null = null;
 	/** The svg shown in the most recent render (null = never rendered). */
 	let renderedSvg: string | null = null;
+	/** Verified animation media produced by run_python_visual (matplotlib_animation / manim). */
+	let currentMedia: VisualMediaAsset | null = null;
+	let generator: VisualGenerator = "svg";
+	let sourceCode: string | undefined;
 	let finalText = "";
 	let captureError: unknown;
 	const requests = createWorkerRequestScope(engine.streamFn, opts.abortSignal);
@@ -308,40 +543,60 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					.map((c) => c.text)
 					.join("")
 					.trim();
-				// Doctrine gate: never deliver an unlooked SVG. If the current SVG
-				// changed since its last render (or was never rendered), show it now
-				// and make the model look before accepting the finish.
+				// Doctrine gate: never deliver an unrendered/unlooked SVG. If the current
+				// SVG changed since its last render (or was never rendered), render it now;
+				// when vision is supported, show it and make the model look before finishing.
 				if (currentSvg && renderedSvg !== currentSvg) {
 					let png: Buffer;
 					try {
 						png = await render(currentSvg);
 					} catch (err) {
 						const msg = err instanceof Error ? err.message : String(err);
-						return { svg: "", notes: `FAILED: rendering the final SVG failed — ${msg}` };
+						return { svg: "", ...(title ? { title } : {}), notes: `FAILED: rendering the final SVG failed — ${msg}` };
 					}
-					const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
 					opts.abortSignal?.throwIfAborted();
-					if (!image.ok) return { svg: "", notes: `FAILED: inspecting the final SVG failed — ${image.message}` };
-					opts.onActivity?.("render_svg: inspecting final render");
+					if (supportsVision) {
+						const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
+						opts.abortSignal?.throwIfAborted();
+						if (!image.ok) {
+							return {
+								svg: "",
+								...(title ? { title } : {}),
+								notes: `FAILED: inspecting the final SVG failed — ${image.message}`,
+							};
+						}
+						renderedSvg = currentSvg;
+						opts.onActivity?.("render_svg: inspecting final render");
+						messages = [
+							...messages,
+							{
+								role: "user",
+								content: [
+									{ type: "text", text: [UNLOOKED_FINISH_MESSAGE, ...image.hints].join("\n") },
+									{ type: "image", data: image.data, mimeType: image.mimeType },
+								],
+								timestamp: Date.now(),
+							},
+						];
+						continue;
+					}
 					renderedSvg = currentSvg;
-					messages = [
-						...messages,
-						{
-							role: "user",
-							content: [
-								{ type: "text", text: [UNLOOKED_FINISH_MESSAGE, ...image.hints].join("\n") },
-								{ type: "image", data: image.data, mimeType: image.mimeType },
-							],
-							timestamp: Date.now(),
-						},
-					];
-					continue;
+					opts.onActivity?.("render_svg: rendered final SVG");
 				}
-				return finish(currentSvg, finalText, learnerImage);
+				return finish({
+					svg: currentSvg,
+					media: currentMedia,
+					finalText,
+					image: learnerImage,
+					title,
+					generator,
+					sourceCode,
+				});
 			}
 
 			const toolResults: ToolResultMessage[] = [];
 			let renderImage: Extract<ProcessImageResult, { ok: true }> | null = null; // appended AFTER the tool results
+			let pendingKeyframes: Array<{ label: string; image: Extract<ProcessImageResult, { ok: true }> }> | null = null;
 			let cropImage: {
 				image: Extract<ProcessImageResult, { ok: true }>;
 				width: number;
@@ -349,6 +604,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 				resultIndex: number;
 				discardedSvg: boolean;
 			} | null = null;
+
 			for (const call of toolCalls) {
 				if (call.name === "write_svg") {
 					const svg = (call.arguments as { svg?: unknown }).svg;
@@ -362,6 +618,11 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 						continue;
 					}
 					currentSvg = svg;
+					currentMedia = null;
+					generator = "svg";
+					sourceCode = undefined;
+					pendingKeyframes = null;
+					renderImage = null;
 					opts.onActivity?.(`write_svg: ${(svg.length / 1024).toFixed(1)} KB`);
 					toolResults.push(toolText(call.id, call.name, `Saved (${svg.length} bytes). Call render_svg to look at it.`));
 				} else if (call.name === "edit_svg") {
@@ -387,7 +648,11 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					}
 					if (occurrences > 1) {
 						toolResults.push(
-							toolText(call.id, call.name, `ERROR: old_text appears ${occurrences} times — it must match EXACTLY ONCE. Include more surrounding context to make it unique.`),
+							toolText(
+								call.id,
+								call.name,
+								`ERROR: old_text appears ${occurrences} times — it must match EXACTLY ONCE. Include more surrounding context to make it unique.`,
+							),
 						);
 						continue;
 					}
@@ -398,6 +663,8 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 						continue;
 					}
 					currentSvg = edited;
+					currentMedia = null;
+					pendingKeyframes = null;
 					opts.onActivity?.("edit_svg: applied");
 					toolResults.push(toolText(call.id, call.name, "OK — replaced 1 occurrence. Call render_svg to look at the edited SVG."));
 				} else if (call.name === "render_svg") {
@@ -407,17 +674,181 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					}
 					try {
 						const png = await render(currentSvg);
-						const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
 						opts.abortSignal?.throwIfAborted();
-						if (!image.ok) throw new Error(image.message);
-						renderImage = image;
-						renderedSvg = currentSvg;
-						opts.onActivity?.("render_svg: inspecting render");
-						toolResults.push(toolText(call.id, call.name, "Rendered — the PNG follows in the next message. Look at it."));
+						if (supportsVision) {
+							const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
+							opts.abortSignal?.throwIfAborted();
+							if (!image.ok) throw new Error(image.message);
+							renderImage = image;
+							renderedSvg = currentSvg;
+							pendingKeyframes = null;
+							opts.onActivity?.("render_svg: inspecting render");
+							toolResults.push(toolText(call.id, call.name, "Rendered — the PNG follows in the next message. Look at it."));
+						} else {
+							renderedSvg = currentSvg;
+							pendingKeyframes = null;
+							opts.onActivity?.("render_svg: rendered");
+							toolResults.push(
+								toolText(
+									call.id,
+									call.name,
+									"Rendered cleanly (PNG rasterization succeeded; visual preview omitted because this model does not accept image input). Double-check your SVG geometry and labels, then finish with your notes.",
+								),
+							);
+						}
 					} catch (err) {
+						opts.abortSignal?.throwIfAborted();
 						const msg = err instanceof Error ? err.message : String(err);
 						opts.onActivity?.("render_svg: render error");
-						toolResults.push(toolText(call.id, call.name, `RENDER ERROR (the SVG may be malformed): ${msg}. Fix it with write_svg and render again.`));
+						toolResults.push(
+							toolText(call.id, call.name, `RENDER ERROR (the SVG may be malformed): ${msg}. Fix it with write_svg and render again.`),
+						);
+					}
+				} else if (call.name === "run_python_visual" && pythonAvailable && opts.pythonVisual) {
+					const args = call.arguments as { engine?: unknown; code?: unknown };
+					const pyEngine = typeof args.engine === "string" ? (args.engine as PythonVisualEnginePort) : undefined;
+					const code = typeof args.code === "string" ? args.code : "";
+					if (!pyEngine || !pythonEngines.includes(pyEngine)) {
+						toolResults.push(
+							toolText(call.id, call.name, `ERROR: expected engine to be one of ${pythonEngines.join(", ")}.`),
+						);
+						continue;
+					}
+					if (!code.trim()) {
+						toolResults.push(toolText(call.id, call.name, "ERROR: expected a non-empty Python script in the `code` field."));
+						continue;
+					}
+					opts.onActivity?.(`run_python_visual: ${pyEngine}`);
+					try {
+						const pyRes = await opts.pythonVisual.runScript({
+							engine: pyEngine,
+							code,
+							palette,
+							abortSignal: opts.abortSignal,
+							onActivity: (line) => opts.onActivity?.(`${pyEngine}: ${line}`),
+						});
+						opts.abortSignal?.throwIfAborted();
+						if (!pyRes.ok) {
+							opts.onActivity?.(`run_python_visual: ${pyEngine} error`);
+							toolResults.push(
+								toolText(
+									call.id,
+									call.name,
+									`ERROR: ${pyEngine} failed — ${pyRes.error}\nFix your Python script and call run_python_visual again, or fall back to write_svg.`,
+								),
+							);
+							continue;
+						}
+						if (pyRes.engine === "matplotlib_svg") {
+							currentSvg = pyRes.svg;
+							renderedSvg = null;
+							currentMedia = null;
+							generator = "matplotlib";
+							sourceCode = code;
+							pendingKeyframes = null;
+							if (supportsVision && pyRes.previewPngBase64) {
+								const image = await processImage(Buffer.from(pyRes.previewPngBase64, "base64"), "image/png", {
+									resizeOptions: engine.model.inputLimits?.images?.resize,
+								});
+								opts.abortSignal?.throwIfAborted();
+								if (image.ok) {
+									renderImage = image;
+									renderedSvg = pyRes.svg;
+									opts.onActivity?.("matplotlib_svg: inspecting render");
+									toolResults.push(
+										toolText(
+											call.id,
+											call.name,
+											"Rendered Matplotlib SVG — the preview PNG follows in the next message. Look at it critically before finishing.",
+										),
+									);
+								} else {
+									opts.onActivity?.("matplotlib_svg: rendered");
+									toolResults.push(
+										toolText(
+											call.id,
+											call.name,
+											`Rendered Matplotlib SVG (preview image omitted: ${image.message}). Call render_svg to inspect it or adjust your script.`,
+										),
+									);
+								}
+							} else {
+								if (!supportsVision) renderedSvg = pyRes.svg;
+								opts.onActivity?.("matplotlib_svg: rendered");
+								toolResults.push(
+									toolText(
+										call.id,
+										call.name,
+										supportsVision
+											? "Rendered Matplotlib SVG cleanly. Call render_svg to inspect a rasterized preview before finishing."
+											: "Rendered Matplotlib SVG cleanly (visual preview omitted because this model does not accept image input). Double-check your script and finish with your notes.",
+									),
+								);
+							}
+						} else {
+							currentMedia = pyRes.media;
+							currentSvg = null;
+							renderedSvg = null;
+							renderImage = null;
+							generator = pyRes.engine === "manim" ? "manim" : "matplotlib";
+							sourceCode = code;
+							const durationPart = pyRes.media.durationMs ? `, ${(pyRes.media.durationMs / 1000).toFixed(1)}s` : "";
+							if (supportsVision && pyRes.keyframes.length > 0) {
+								const processed: Array<{ label: string; image: Extract<ProcessImageResult, { ok: true }> }> = [];
+								for (const kf of pyRes.keyframes) {
+									if (!kf.pngBase64) continue;
+									const img = await processImage(Buffer.from(kf.pngBase64, "base64"), "image/png", {
+										resizeOptions: engine.model.inputLimits?.images?.resize,
+									});
+									opts.abortSignal?.throwIfAborted();
+									if (img.ok) processed.push({ label: kf.label, image: img });
+								}
+								if (processed.length > 0) {
+									pendingKeyframes = processed;
+									opts.onActivity?.(`${pyRes.engine}: inspecting keyframes`);
+									toolResults.push(
+										toolText(
+											call.id,
+											call.name,
+											`Rendered ${pyRes.engine} animation (${pyRes.media.mimeType}${durationPart}) — ${processed.length} keyframes (${processed.map((k) => k.label).join(", ")}) follow in the next message. Inspect them critically before finishing.`,
+										),
+									);
+								} else {
+									opts.onActivity?.(`${pyRes.engine}: rendered`);
+									toolResults.push(
+										toolText(
+											call.id,
+											call.name,
+											`Rendered ${pyRes.engine} animation (${pyRes.media.mimeType}${durationPart}; keyframe previews could not be attached). Review your script or finish with your notes.`,
+										),
+									);
+								}
+							} else {
+								opts.onActivity?.(`${pyRes.engine}: rendered`);
+								toolResults.push(
+									toolText(
+										call.id,
+										call.name,
+										`Rendered ${pyRes.engine} animation (${pyRes.media.mimeType}${durationPart})${
+											supportsVision
+												? ""
+												: " — keyframe previews omitted because this model does not accept image input"
+										}. Review your script and finish with your notes.`,
+									),
+								);
+							}
+						}
+					} catch (err) {
+						opts.abortSignal?.throwIfAborted();
+						const msg = err instanceof Error ? err.message : String(err);
+						opts.onActivity?.(`run_python_visual: ${pyEngine} error`);
+						toolResults.push(
+							toolText(
+								call.id,
+								call.name,
+								`ERROR: ${pyEngine} execution failed — ${msg}. Fix your Python script or fall back to write_svg.`,
+							),
+						);
 					}
 				} else if (call.name === "crop_page" && pdf) {
 					const box = call.arguments as Record<string, unknown>;
@@ -448,7 +879,13 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 									(discardedSvg ? " This crop discarded the SVG that preceded it." : ""),
 							);
 						}
-						cropImage = { image: shown, width: cropped.width, height: cropped.height, resultIndex: toolResults.length, discardedSvg: discarded };
+						cropImage = {
+							image: shown,
+							width: cropped.width,
+							height: cropped.height,
+							resultIndex: toolResults.length,
+							discardedSvg: discarded,
+						};
 						opts.onActivity?.(`crop_page: ${cropped.width}×${cropped.height} px`);
 						toolResults.push(
 							toolText(
@@ -464,11 +901,11 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 						toolResults.push(toolText(call.id, call.name, `ERROR: crop failed — ${msg}.`));
 					}
 				} else {
-					const known = pdf ? "write_svg, edit_svg, render_svg, or crop_page" : "write_svg, edit_svg, or render_svg";
+					const known = Object.keys(tools).join(", ");
 					toolResults.push(toolText(call.id, call.name, `ERROR: unknown tool "${call.name}". Use ${known}.`));
 				}
 			}
-			// Message order: assistant tool-calls → tool results → render image.
+			// Message order: assistant tool-calls → tool results → render/keyframe image(s).
 			for (const result of toolResults) capture?.toolResult(result);
 			messages = [...messages, ...toolResults];
 			if (cropImage) {
@@ -497,21 +934,60 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					},
 				];
 			}
+			if (pendingKeyframes && pendingKeyframes.length > 0) {
+				messages = [
+					...messages,
+					{
+						role: "user",
+						content: [
+							{ type: "text", text: KEYFRAMES_LOOK_MESSAGE },
+							...pendingKeyframes.flatMap((kf) => [
+								{ type: "text" as const, text: [`Keyframe: ${kf.label}`, ...kf.image.hints].join("\n") },
+								{ type: "image" as const, data: kf.image.data, mimeType: kf.image.mimeType },
+							]),
+						],
+						timestamp: Date.now(),
+					},
+				];
+			}
 		}
 	} catch (err) {
 		captureError = err;
 		const msg = err instanceof Error ? err.message : String(err);
-		return { svg: "", notes: `FAILED: the maker crashed — ${msg}` };
+		return { svg: "", ...(title ? { title } : {}), notes: `FAILED: the maker crashed — ${msg}` };
 	} finally {
 		requests.close();
 		capture?.finish(captureError);
 	}
 
-	// Iteration limit: deliver the last written SVG only if it was looked at.
-	if (currentSvg && renderedSvg === currentSvg) {
-		return finish(currentSvg, finalText || "Iteration limit reached — delivering the last verified SVG.", learnerImage);
+	// Iteration limit: deliver the last verified animation or SVG.
+	if (currentMedia) {
+		return finish({
+			svg: null,
+			media: currentMedia,
+			finalText: finalText || "Iteration limit reached — delivering the last verified animation.",
+			image: learnerImage,
+			title,
+			generator,
+			sourceCode,
+		});
 	}
-	return { svg: "", notes: `FAILED: iteration limit (${maxIterations}) reached without a verified SVG.` };
+	if (currentSvg && renderedSvg === currentSvg) {
+		return finish({
+			svg: currentSvg,
+			media: null,
+			finalText: finalText || "Iteration limit reached — delivering the last verified SVG.",
+			image: learnerImage,
+			title,
+			generator,
+			sourceCode,
+		});
+	}
+	return {
+		svg: "",
+		...(title ? { title } : {}),
+		notes: `FAILED: iteration limit (${maxIterations}) reached without a verified SVG.`,
+	};
 }
 
 function toolText(toolCallId: string, toolName: string, value: string): ToolResultMessage {
@@ -549,7 +1025,10 @@ async function streamOnce(
 		onProviderStreamEvent: onProviderStreamEvent as never,
 	} as never);
 	for await (const event of stream) {
-		if (event.type === "done") { capture?.reply(event.message); return event.message; }
+		if (event.type === "done") {
+			capture?.reply(event.message);
+			return event.message;
+		}
 		if (event.type === "error") {
 			capture?.reply(event.error);
 			if (event.reason === "aborted") {
@@ -588,14 +1067,49 @@ function snippetAround(svg: string, target: string): string {
 		.join("\n");
 }
 
-function finish(svg: string | null, finalText: string, image?: LearnerImage | PdfFigureImage): VisualResult {
-	if (!svg) {
+function finish(opts: {
+	svg: string | null;
+	media: VisualMediaAsset | null;
+	finalText: string;
+	image?: LearnerImage | PdfFigureImage;
+	title?: string;
+	generator: VisualGenerator;
+	sourceCode?: string;
+}): VisualResult {
+	const { svg, media, finalText, image, title, generator, sourceCode } = opts;
+	if (!svg && !media) {
 		return {
 			svg: "",
+			...(title ? { title } : {}),
 			notes: `FAILED: the maker never wrote an SVG.${finalText ? ` (${finalText.slice(0, 300)})` : ""}`,
 		};
 	}
-	if (!image) return { svg, notes: finalText || undefined };
-	const fromPdf = "page" in image ? { page: image.page, ...(image.crop ? { crop: image.crop } : {}) } : {};
-	return { svg, notes: finalText || undefined, image: { path: image.path, snapshotId: image.snapshotId, ...fromPdf } };
+	if (media) {
+		return {
+			svg: "",
+			...(title ? { title } : {}),
+			notes: finalText || undefined,
+			generator,
+			...(sourceCode ? { sourceCode } : {}),
+			media,
+		};
+	}
+	const svgText = svg!;
+	const themeAware = !image && isThemeAwareVisual({ svg: svgText });
+	const imageMeta = image
+		? {
+				path: image.path,
+				snapshotId: image.snapshotId,
+				...("page" in image ? { page: image.page, ...(image.crop ? { crop: image.crop } : {}) } : {}),
+			}
+		: undefined;
+	return {
+		svg: svgText,
+		...(title ? { title } : {}),
+		notes: finalText || undefined,
+		...(themeAware ? { themeAware: true } : {}),
+		generator,
+		...(sourceCode ? { sourceCode } : {}),
+		...(imageMeta ? { image: imageMeta } : {}),
+	};
 }

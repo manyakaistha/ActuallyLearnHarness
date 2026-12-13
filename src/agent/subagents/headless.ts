@@ -47,6 +47,8 @@ export interface RenderSvgOptions {
 	/** Viewport size — defaults to the SVG's width/height attrs, else 900×700. */
 	width?: number;
 	height?: number;
+	/** Canvas backdrop color for rasterization (defaults to "#ffffff"). */
+	background?: string;
 }
 
 export interface RenderPdfOptions {
@@ -511,7 +513,7 @@ async function renderSvg(svg: string, opts: RenderSvgOptions = {}): Promise<Buff
 	const resvg = new Resvg(opts.nativeOnly ? svg : svgImageSource(svg), {
 		fitTo: { mode: "width", value: width },
 		font: { loadSystemFonts: true },
-		background: "#ffffff",
+		background: opts.background ?? "#ffffff",
 	});
 	return providerSafePng(resvg.render().asPng());
 }
