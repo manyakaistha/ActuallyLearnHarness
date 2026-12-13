@@ -237,9 +237,30 @@ export interface DemoResult {
 	notes?: string;
 }
 
+export type VisualMode = "auto" | "svg" | "animation";
+export type VisualGenerator = "svg" | "matplotlib" | "manim";
+
+export interface VisualMediaAsset {
+	/** Stored filename under data/visual-media/<file> (strictly validated). */
+	file: string;
+	mimeType: "video/mp4" | "video/webm" | "image/gif";
+	/** Optional poster PNG filename under data/visual-media/<posterFile>. */
+	posterFile?: string;
+	width?: number;
+	height?: number;
+	durationMs?: number;
+	engine: "matplotlib" | "manim";
+	/** Python source script that produced this animation (for transparency / learning). */
+	sourceCode?: string;
+}
+
 export interface VisualToolInput {
 	/** Precise brief for ONE visual (what it must show, exactly). */
 	brief: string;
+	/** Optional short caption/title shown on the rendered figure or animation card. */
+	title?: string;
+	/** Requested output mode: "auto" (default), "svg" (vector diagram/plot), or "animation" (Python Matplotlib/Manim video/GIF). */
+	mode?: VisualMode;
 	/** A learner image file to annotate (issue #363): the maker draws its
 	 *  marks on top of it instead of authoring a figure from scratch. */
 	image?: string;
@@ -250,14 +271,36 @@ export interface VisualToolInput {
 
 export interface VisualResult {
 	/** Complete SVG markup (verified by the maker looking at the render).
+	 *  May be empty when `media` holds a rendered animation.
 	 *  Annotation SVGs retain a learner-image placeholder; image identifies the session snapshot. */
 	svg: string;
+	/** Optional short title/caption for the rendered figure or animation. */
+	title?: string;
 	notes?: string;
+	/** True when the SVG uses LearnHarness semantic theme tokens (--lh-*) and integrates directly with the app theme. */
+	themeAware?: boolean;
+	/** Which backend authored this artifact. */
+	generator?: VisualGenerator;
+	/** Optional Python source code when generated via Matplotlib/Manim. */
+	sourceCode?: string;
+	/** Rendered animation media (MP4/WebM/GIF) produced via Python Matplotlib/Manim. */
+	media?: VisualMediaAsset;
 	/** Present when the figure annotates a learner image: its absolute
 	 *  path. Photos never invert, so the card hides the switch. From a PDF,
 	 *  path is the PDF, page is 1-based, and crop (page fractions from the
 	 *  top-left) is absent when the whole page was annotated. */
 	image?: { path: string; snapshotId: string; page?: number; crop?: { x: number; y: number; width: number; height: number } };
+}
+
+/** Tool-result details for `embed_session_visual` in handout / notes sessions. */
+export interface EmbeddedVisualDetails {
+	visualRef: string;
+	sourceChatId: string;
+	sourceMessageId: string;
+	caption?: string;
+	kind: "visual" | "image";
+	visual?: VisualResult;
+	image?: { path: string; snapshotId: string; caption?: string };
 }
 
 /** The pdf-reader (sources v0, 2026-09): reads a learner-provided PDF on
@@ -370,7 +413,9 @@ export function isSubagentFailure(
 		return /^PDF failed:/i.test(r.brief);
 	}
 	const r = result as VisualResult;
-	return typeof r.svg !== "string" || r.svg.length === 0;
+	const hasSvg = typeof r.svg === "string" && r.svg.length > 0;
+	const hasMedia = typeof r.media?.file === "string" && r.media.file.length > 0;
+	return !hasSvg && !hasMedia;
 }
 
 /** The model-facing text of a steer: what the result IS, what to do with it. */
@@ -395,12 +440,20 @@ function steerText(kind: JobKind, result: JobResult): string {
 		return `The demo "${(result as DemoResult).title}" is built, headlessly tested, and rendered in the lesson. Builder notes: ${
 			(result as DemoResult).notes ?? "(none)"
 		}.\nTeach with it — reference its controls by name and point the learner at what to try.`;
-	if ((result as VisualResult).image)
+	const visual = result as VisualResult;
+	if (visual.media?.file) {
+		const engineLabel = visual.media.engine === "manim" ? "Manim" : "Matplotlib";
+		const titlePart = visual.title ? ` "${visual.title}"` : "";
+		return `The animated illustration${titlePart} is rendered (${engineLabel}), verified by keyframe inspection, and embedded in the lesson. Maker notes: ${
+			visual.notes ?? "(none)"
+		}.\nReference its motion and stages as you teach.`;
+	}
+	if (visual.image)
 		return `The annotated image is drawn, verified by inspection, and rendered in the lesson. Maker notes: ${
-			(result as VisualResult).notes ?? "(none)"
+			visual.notes ?? "(none)"
 		}.\nReference its marks as you teach.`;
-	return `The figure is drawn, verified by inspection, and rendered in the lesson. Maker notes: ${
-		(result as VisualResult).notes ?? "(none)"
+	return `The figure${visual.title ? ` "${visual.title}"` : ""} is drawn, verified by inspection, and rendered in the lesson. Maker notes: ${
+		visual.notes ?? "(none)"
 	}.\nReference its elements as you teach.`;
 }
 

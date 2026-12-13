@@ -93,6 +93,10 @@ export const PATHS = {
 	get graph(): string {
 		return path.join(/* turbopackIgnore: true */ locationState().currentDir, "graph");
 	},
+	/** Rendered animation media (MP4/WebM/GIF + posters) produced by the visual maker. */
+	get visualMedia(): string {
+		return path.join(/* turbopackIgnore: true */ locationState().currentDir, "visual-media");
+	},
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
 	 * raw provider stream recordings (src/agent/provider-events.ts). */
 	get debug(): string {

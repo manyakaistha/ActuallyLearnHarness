@@ -48,6 +48,7 @@ import {
 	type ModelSlotName,
 	type RoleModelOverride,
 	type UserSettings,
+	type VisualSettings,
 } from "./settings.ts";
 
 /** A configured model slot: the tier's concrete model, with its optional
@@ -97,6 +98,8 @@ export interface EffectiveSettings {
 		/** Prober graph tools (wave 7): passthrough delta as stored —
 		 * absent/undefined enabled = ON; consumers use graphToolsEnabled. */
 		graphTools: { enabled?: boolean };
+		/** Resolved Illustrator / visual-maker preferences. */
+		visual: Required<VisualSettings>;
 	};
 	/** The resolved strong/cheap/vision slots: each tier's concrete model or
 	 *  NULL when the tier holds no model (no factory floor — BYOK all the
@@ -152,7 +155,7 @@ export function resolveSideQuestionSpec(chat: ChatSettings | undefined, record: 
 export function resolveRoleSpec(role: ModelRole, record: UserSettings | null): EffectiveModelSpec | undefined {
 	const bg = BACKGROUND_MODEL_ROLES as readonly string[];
 	const override = bg.includes(role) ? record?.agent?.models?.[role as BackgroundModelRole] : undefined;
-	return resolveModelSpec(role, override, record?.models);
+	return resolveModelSpec(role, override, record?.models, record?.agent?.visual);
 }
 
 /** Resolve one slot to its configured view, or null when the tier holds
@@ -176,9 +179,13 @@ export function resolveModelSpec(
 	role: ModelRole,
 	override: RoleModelOverride | undefined,
 	slots?: Partial<Record<ModelSlotName, ModelSlot>>,
+	visual?: VisualSettings,
 ): EffectiveModelSpec | undefined {
-	const slotName = ROLE_SLOT[role] as ModelSlotName | undefined;
-	const slot = slotName ? slots?.[slotName] : undefined;
+	const preferredSlot: ModelSlotName | undefined =
+		role === "visualMaker" && visual?.preferStrongModel && slots?.strong?.model
+			? "strong"
+			: (ROLE_SLOT[role] as ModelSlotName | undefined);
+	const slot = preferredSlot ? slots?.[preferredSlot] : undefined;
 	const model = override?.model ?? slot?.model;
 	if (!model) return undefined;
 	return {
@@ -202,8 +209,9 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	const factoryMd = factoryAppearance.mdRendering;
 	const models = {} as Record<BackgroundModelRole, EffectiveModelSpec | undefined>;
 	for (const role of BACKGROUND_MODEL_ROLES) {
-		models[role] = resolveModelSpec(role, agent.models?.[role], modelsSection);
+		models[role] = resolveModelSpec(role, agent.models?.[role], modelsSection, agent.visual);
 	}
+	const factoryVisual = FACTORY_SETTINGS.agent.visual;
 	return {
 		general: {
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
@@ -216,6 +224,11 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			prompts: agent.prompts ?? {},
 			search: agent.search ?? {},
 			graphTools: agent.graphTools ?? {},
+			visual: {
+				preferStrongModel: agent.visual?.preferStrongModel ?? factoryVisual.preferStrongModel,
+				themeAwareSvg: agent.visual?.themeAwareSvg ?? factoryVisual.themeAwareSvg,
+				pythonAnimations: agent.visual?.pythonAnimations ?? factoryVisual.pythonAnimations,
+			},
 		},
 		models: {
 			strong: resolveSlot(modelsSection.strong),

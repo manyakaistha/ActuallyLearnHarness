@@ -367,6 +367,19 @@ export function sanitizeDictationSettings(raw: Record<string, unknown>): Dictati
 	return result;
 }
 
+/** Illustrator / visual-maker preferences (personal fork). */
+export interface VisualSettings {
+	/** When true (and no explicit agent.models.visualMaker override is pinned),
+	 *  route visualMaker to the strong model slot so larger frontier models
+	 *  author SVGs and Python animations directly. Default false (vision slot). */
+	preferStrongModel?: boolean;
+	/** Generate theme-integrated SVGs using LearnHarness palette tokens (default true). */
+	themeAwareSvg?: boolean;
+	/** Allow Illustrator to run local Python (Matplotlib / Manim) for vector plots
+	 *  and illustrated animations (default true). */
+	pythonAnimations?: boolean;
+}
+
 /** Agent settings — everything about the non-conversation machinery. */
 export interface AgentSettings {
 	/** Maximum simultaneous background-worker model requests (default 8).
@@ -403,6 +416,8 @@ export interface AgentSettings {
 	 *  the current policy is read per new tool call/job start. Existing
 	 *  sensitive-location/credential denials always win, not a whole-data ban. */
 	fileAccess?: FileAccessSettings;
+	/** Illustrator / visual-maker preferences. */
+	visual?: VisualSettings;
 }
 
 /** Markdown-rendering knobs — the bare-bones set (owner decision). */
@@ -590,7 +605,9 @@ export interface UserSettings {
  *  prompts default off — hence their absence here. */
 export interface FactorySettings {
 	version: number;
-	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
+	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">> & {
+		visual: Required<VisualSettings>;
+	};
 	general: Required<GeneralSettings>;
 	dictation: Required<DictationSettings>;
 	appearance: {
@@ -619,7 +636,14 @@ export interface FactorySettings {
 
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
-	agent: { workerRequestConcurrency: 8 },
+	agent: {
+		workerRequestConcurrency: 8,
+		visual: {
+			preferStrongModel: false,
+			themeAwareSvg: true,
+			pythonAnimations: true,
+		},
+	},
 	general: { autoUpdate: true },
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
@@ -851,6 +875,17 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 	if (raw.fileAccess !== undefined) {
 		const parsed = parseFileAccessSettings(raw.fileAccess);
 		out.fileAccess = parsed.ok ? parsed.settings : { restricted: true, folders: [] };
+	}
+	if (raw.visual !== null && typeof raw.visual === "object" && !Array.isArray(raw.visual)) {
+		const v = raw.visual as Record<string, unknown>;
+		const visual: VisualSettings = {};
+		const preferStrongModel = boolOrDrop(v.preferStrongModel);
+		if (preferStrongModel !== undefined) visual.preferStrongModel = preferStrongModel;
+		const themeAwareSvg = boolOrDrop(v.themeAwareSvg);
+		if (themeAwareSvg !== undefined) visual.themeAwareSvg = themeAwareSvg;
+		const pythonAnimations = boolOrDrop(v.pythonAnimations);
+		if (pythonAnimations !== undefined) visual.pythonAnimations = pythonAnimations;
+		if (Object.keys(visual).length) out.visual = visual;
 	}
 	return out;
 }
