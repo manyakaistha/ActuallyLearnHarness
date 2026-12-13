@@ -21,6 +21,8 @@
  */
 
 import { citationsToReadableText } from "./citations.ts";
+import type { ShowImageDetails } from "./contracts/chat.ts";
+import { isSubagentFailure, type EmbeddedVisualDetails, type SteerDetails, type VisualResult } from "./contracts/jobs.ts";
 import type { LhMessage } from "./native-messages.ts";
 import {
 	failedOutputCallIds,
@@ -71,6 +73,67 @@ function markdownContext(messages: ReadonlyArray<LhMessage>): MarkdownContext {
 function outcomeLabel(outcome: string): string {
 	const spaced = outcome.replace(/([a-z])([A-Z])/g, (_, lo: string, hi: string) => `${lo} ${hi.toLowerCase()}`);
 	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+function pathBasename(filePath: string): string {
+	const trimmed = filePath.trim();
+	if (!trimmed) return "";
+	const parts = trimmed.split(/[\\/]/).filter(Boolean);
+	return parts.at(-1) ?? trimmed;
+}
+
+/** Render a delivered Illustrator figure or Python animation as Markdown, or null when failed. */
+export function visualArtifactMarkdown(visual: VisualResult, caption?: string): string | null {
+	if (!visual || isSubagentFailure("visual", visual)) return null;
+	const label = caption?.trim() || visual.title?.trim();
+	const parts: string[] = [];
+	if (visual.media?.file) {
+		const engineLabel = visual.media.engine === "manim" ? "Manim" : "Matplotlib";
+		parts.push(label ? `#### Animated Illustration: ${label}` : "#### Animated Illustration");
+		if (visual.notes?.trim()) parts.push(`> ${visual.notes.trim().replace(/\n/g, "\n> ")}`);
+		parts.push(`![${label || "Animated illustration"}](/api/visual-media/${visual.media.file})`);
+		parts.push(`*Rendered with ${engineLabel}.*`);
+		const sourceCode = (visual.sourceCode ?? visual.media.sourceCode)?.trim();
+		if (sourceCode) {
+			parts.push(`<details><summary>Python source</summary>\n\n\`\`\`python\n${sourceCode}\n\`\`\`\n\n</details>`);
+		}
+		return parts.join("\n\n");
+	}
+	parts.push(label ? `#### Figure: ${label}` : "#### Figure");
+	if (visual.notes?.trim()) parts.push(`> ${visual.notes.trim().replace(/\n/g, "\n> ")}`);
+	if (visual.image?.path) {
+		const pageNote = visual.image.page !== undefined ? ` (p. ${visual.image.page})` : "";
+		parts.push(`**Source image:** \`${visual.image.path}\`${pageNote}`);
+	}
+	if (visual.svg?.trim()) {
+		parts.push(`\`\`\`svg\n${visual.svg.trim()}\n\`\`\``);
+	}
+	return parts.join("\n\n");
+}
+
+function embeddedVisualMarkdown(details: unknown): string | null {
+	const d = details as Partial<EmbeddedVisualDetails> | undefined;
+	if (!d) return null;
+	if (d.kind === "visual" && d.visual) return visualArtifactMarkdown(d.visual, d.caption);
+	if (d.kind === "image" && d.image?.path) {
+		const label = d.caption?.trim() || d.image.caption?.trim() || pathBasename(d.image.path) || "Figure";
+		return `![${label}](${d.image.path})`;
+	}
+	return null;
+}
+
+function showImageMarkdown(details: unknown): string | null {
+	const d = details as Partial<ShowImageDetails> | undefined;
+	if (!d?.path) return null;
+	const label = d.caption?.trim() || pathBasename(d.path) || d.path;
+	return `**Figure:** ${label} (\`${d.path}\`)`;
+}
+
+function steerVisualMarkdown(message: LhMessage): string | null {
+	if (message.role !== "custom" || message.customType !== "subagent-steer") return null;
+	const d = message.details as Partial<SteerDetails> | undefined;
+	if (d?.kind !== "visual" || !d.result) return null;
+	return visualArtifactMarkdown(d.result as VisualResult);
 }
 
 /** One tool result's learner-visible outcome, rendered as body lines. */
@@ -228,18 +291,49 @@ export function messageMarkdown(
  */
 export function sessionMarkdown(
 	messages: ReadonlyArray<LhMessage>,
-	opts: { title?: string; anchors?: boolean; notes?: boolean } = {},
+	opts: { title?: string; anchors?: boolean; notes?: boolean; includeVisuals?: boolean } = {},
 ): string {
 	const blocks: string[] = [];
 	if (opts.title !== undefined && opts.title.length > 0) blocks.push(`# ${opts.title}`);
 	const ctx = markdownContext(messages);
 	for (const message of messages) {
-        if (opts.notes) {
-            if (message.role === "assistant") {
-                for (const text of userFacingTextOf(message.content, ctx.failedOutputCalls)) blocks.push(text.trim());
-            }
-            continue;
-        }
+		if (opts.notes) {
+			if (message.role === "assistant") {
+				for (const text of userFacingTextOf(message.content, ctx.failedOutputCalls)) blocks.push(text.trim());
+			} else if (message.role === "custom") {
+				const block = steerVisualMarkdown(message);
+				if (block !== null) blocks.push(block);
+			} else if (message.role === "toolResult" && !message.isError) {
+				if (message.toolName === "embed_session_visual") {
+					const block = embeddedVisualMarkdown(message.details);
+					if (block !== null) blocks.push(block);
+				} else if (message.toolName === "show_image") {
+					const block = showImageMarkdown(message.details);
+					if (block !== null) blocks.push(block);
+				}
+			}
+			continue;
+		}
+		if (opts.includeVisuals) {
+			if (message.role === "custom") {
+				const block = steerVisualMarkdown(message);
+				if (block !== null) blocks.push(block);
+				continue;
+			}
+			if (message.role === "toolResult") {
+				if (message.isError || message.toolName === SEND_TO_USER_TOOL || message.toolName === "visual") continue;
+				if (message.toolName === "embed_session_visual") {
+					const block = embeddedVisualMarkdown(message.details);
+					if (block !== null) blocks.push(block);
+					continue;
+				}
+				if (message.toolName === "show_image") {
+					const block = showImageMarkdown(message.details);
+					if (block !== null) blocks.push(block);
+					continue;
+				}
+			}
+		}
 		const block = messageMarkdown(message, (message as { id?: string }).id ?? "", opts.anchors ?? true, ctx);
 		if (block !== null) blocks.push(block);
 	}

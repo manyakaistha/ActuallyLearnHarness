@@ -25,6 +25,7 @@ import {
 import { practiceTools, createPracticeGate, type PracticeGate, type PracticeToolContext } from "./tools/practice.ts";
 import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePluginProblemContribution } from "./plugin-problem-tools.ts";
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
+import { createEmbedSessionVisualTool } from "./tools/session-visuals.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
 import { createReadTool, isBuiltinReadExecute, readExecuteChatId } from "./tools/read.ts";
@@ -70,7 +71,7 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "conclude_session", "read", "ls", "find", "grep",
 	"wispr_list_folders", "wispr_search_notes", "wispr_import_notes",
 	"paper_outline", "paper_item", "paper_section", "paper_figure",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", "embed_session_visual", sendToUserTool.name,
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -329,7 +330,8 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 }
 
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
-	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
+	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] },
+	notesVisuals?: { visualEnabled?: boolean; hasSessionSources?: boolean }) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
 	// the session's conversation engine — practice rides the same
 	// conversation-spec resolution as teaching); the cast keeps AgentKind
@@ -338,9 +340,14 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const stopper = makeQuestionStopper(kind);
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
-	const basePrompt = opts.notes ? notesInstructions() : opts.promptSwitches
-		? composeInstructions(kind, opts.promptSwitches)
-		: composedInstructions[kind]!;
+	const basePrompt = opts.notes
+		? notesInstructions({
+			visualEnabled: notesVisuals?.visualEnabled ?? opts.toolToggles?.visual !== false,
+			hasSessionSources: notesVisuals?.hasSessionSources,
+		})
+		: opts.promptSwitches
+			? composeInstructions(kind, opts.promptSwitches)
+			: composedInstructions[kind]!;
 	const composedPrompt = opts.courseSegment?.trim()
 		? `${basePrompt}\n\n---\n\n${opts.courseSegment.trim()}`
 		: basePrompt;
@@ -542,9 +549,30 @@ export type PracticeAgent = ReturnType<typeof createPracticeAgent>;
 export type TeachingAgent = ProberAgent | TeacherAgent | PracticeAgent;
 
 
-/** Passive notes retain source readers, but never start diagnostic/plan tools. */
+/** Passive notes retain source readers and visual tools, but never start diagnostic/plan tools. */
 export function createNotesAgent(ctx: TeacherToolContext, opts: AgentBuildOptions = {}) {
- const allowed = new Set(["read", "ls", "find", "grep", "show_image", "pdf"]);
- const tools = opts.tools ?? Object.fromEntries(Object.entries(createTeacherTools(ctx, opts.toolToggles)).filter(([name]) => allowed.has(name)));
- return baseAgentOptions("teacher", { ...opts, notes: true, pluginContributions: undefined }, Object.values(tools));
+	const allowed = new Set(["read", "ls", "find", "grep", "show_image", "pdf", "visual"]);
+	const record = ctx.chatStore.getChat(ctx.chatId);
+	const sourceChatIds = record?.notesSource?.chatIds ?? [];
+	const hasSessionSources = sourceChatIds.length > 0;
+	const tools = opts.tools ?? {
+		...Object.fromEntries(Object.entries(createTeacherTools(ctx, opts.toolToggles)).filter(([name]) => allowed.has(name))),
+		...(hasSessionSources
+			? {
+				embed_session_visual: createEmbedSessionVisualTool({
+					chatId: ctx.chatId,
+					chatStore: ctx.chatStore,
+					sourceChatIds,
+				}),
+			}
+			: {}),
+	};
+	return baseAgentOptions(
+		"teacher",
+		{ ...opts, notes: true, pluginContributions: undefined },
+		Object.values(tools),
+		undefined,
+		undefined,
+		{ visualEnabled: opts.toolToggles?.visual !== false, hasSessionSources },
+	);
 }

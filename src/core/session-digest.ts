@@ -1,5 +1,6 @@
 /** Deterministic evidence reducer. Coverage is not mastery; no model or IO here. */
-import type { ChatRecord, CourseState } from "./contracts.ts";
+import type { ChatRecord, CourseState, VisualGenerator, VisualResult } from "./contracts.ts";
+import { isSubagentFailure } from "./contracts/jobs.ts";
 import { failedOutputCallIds, problemInputForConclude, userFacingTextOf } from "./native-messages.ts";
 import { normalizeOptions, resolveCorrect } from "./question-core.ts";
 import { conclusionAppliesTo } from "./contracts/plan.ts";
@@ -35,6 +36,126 @@ const clip = (value: unknown, limit: number): unknown => {
 	return `${value.slice(0, end)} [trimmed]`;
 };
 
+export interface SessionVisualDigestItem {
+	ref: string;
+	sourceChatId: string;
+	messageId: string;
+	kind: "visual" | "image";
+	format?: "svg" | "animation";
+	title?: string;
+	brief?: string;
+	notes?: string;
+	generator?: VisualGenerator;
+	hasImageSnapshot?: boolean;
+	mediaFile?: string;
+	path?: string;
+	caption?: string;
+	snapshotId?: string;
+}
+
+export interface SessionVisualRefEntry {
+	ref: string;
+	sourceChatId: string;
+	messageId: string;
+	kind: "visual" | "image";
+	digestItem: SessionVisualDigestItem;
+	visualResult?: VisualResult;
+	imageSnapshotId?: string;
+	image?: { path: string; snapshotId: string; caption?: string };
+}
+
+function sortRecordsDeterministically(records: readonly ChatRecord[]): ChatRecord[] {
+	return [...records].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+}
+
+function collectToolCalls(record: ChatRecord): Map<string, Record<string, unknown>> {
+	const calls = new Map<string, Record<string, unknown>>();
+	for (const message of record.messages) {
+		if (message.role !== "assistant") continue;
+		for (const part of message.content) {
+			if (part.type === "toolCall") calls.set(part.id, part.arguments);
+		}
+	}
+	return calls;
+}
+
+/** Collect delivered visuals and images across source sessions with stable V1, V2, ... refs. */
+export function collectSessionVisuals(records: readonly ChatRecord[]): SessionVisualRefEntry[] {
+	const entries: SessionVisualRefEntry[] = [];
+	let index = 1;
+	for (const record of sortRecordsDeterministically(records)) {
+		const calls = collectToolCalls(record);
+		for (const message of record.messages) {
+			if (message.role === "custom" && message.customType === "subagent-steer") {
+				const details = object(message.details);
+				if (details.kind !== "visual") continue;
+				const rawResult = details.result;
+				if (!rawResult || typeof rawResult !== "object" || Array.isArray(rawResult)) continue;
+				const result = rawResult as VisualResult;
+				if (isSubagentFailure("visual", result)) continue;
+				const toolCallId = typeof details.toolCallId === "string" ? details.toolCallId : "";
+				const args = calls.get(toolCallId) ?? {};
+				const ref = `V${index++}`;
+				const format = result.media?.file ? "animation" as const : "svg" as const;
+				const generator = result.generator ?? (result.media?.engine ?? "svg");
+				const brief = typeof args.brief === "string" ? args.brief : undefined;
+				const digestItem: SessionVisualDigestItem = {
+					ref,
+					sourceChatId: record.id,
+					messageId: message.id,
+					kind: "visual",
+					format,
+					...(result.title !== undefined ? { title: result.title } : {}),
+					...(brief !== undefined ? { brief } : {}),
+					...(result.notes !== undefined ? { notes: result.notes } : {}),
+					generator,
+					hasImageSnapshot: Boolean(result.image?.snapshotId),
+					...(result.media?.file !== undefined ? { mediaFile: result.media.file } : {}),
+				};
+				entries.push({
+					ref,
+					sourceChatId: record.id,
+					messageId: message.id,
+					kind: "visual",
+					digestItem,
+					visualResult: result,
+					...(result.image?.snapshotId ? { imageSnapshotId: result.image.snapshotId } : {}),
+				});
+			} else if (message.role === "toolResult" && !message.isError && (message.toolName === "show_image" || message.toolName === "paper_figure")) {
+				const d = object(message.details);
+				if (d.ok === false) continue;
+				if (typeof d.snapshotId !== "string" || d.snapshotId.length === 0) continue;
+				const ref = `V${index++}`;
+				const imgPath = typeof d.path === "string" ? d.path : "";
+				const caption = typeof d.caption === "string" ? d.caption : undefined;
+				const digestItem: SessionVisualDigestItem = {
+					ref,
+					sourceChatId: record.id,
+					messageId: message.id,
+					kind: "image",
+					path: imgPath,
+					...(caption !== undefined ? { caption } : {}),
+					snapshotId: d.snapshotId,
+				};
+				entries.push({
+					ref,
+					sourceChatId: record.id,
+					messageId: message.id,
+					kind: "image",
+					digestItem,
+					imageSnapshotId: d.snapshotId,
+					image: {
+						path: imgPath,
+						snapshotId: d.snapshotId,
+						...(caption !== undefined ? { caption } : {}),
+					},
+				});
+			}
+		}
+	}
+	return entries;
+}
+
 /** Never refuses. When the evidence exceeds the budget it degrades in a fixed
  *  order (teacher prose, explanations/thinking, correct answers last-first,
  *  then learner prose) while every wrong and don't-know item keeps its
@@ -42,9 +163,15 @@ const clip = (value: unknown, limit: number): unknown => {
 export function sessionDigest(records: readonly ChatRecord[], options: { courses?: CourseState; maxTokens?: number } = {}) {
 	const maxTokens = options.maxTokens ?? DEFAULT_DIGEST_TOKENS;
 	if (!Number.isInteger(maxTokens) || maxTokens < 1) throw new Error("Invalid digest token budget.");
-	const sessions = [...records].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).map(record => {
-		const calls = new Map<string, Record<string, unknown>>();
-		for (const message of record.messages) if (message.role === "assistant") for (const part of message.content) if (part.type === "toolCall") calls.set(part.id, part.arguments);
+	const sortedRecords = sortRecordsDeterministically(records);
+	const visualsByChat = new Map<string, SessionVisualDigestItem[]>();
+	for (const entry of collectSessionVisuals(sortedRecords)) {
+		const list = visualsByChat.get(entry.sourceChatId) ?? [];
+		list.push(entry.digestItem);
+		visualsByChat.set(entry.sourceChatId, list);
+	}
+	const sessions = sortedRecords.map(record => {
+		const calls = collectToolCalls(record);
 		const courseId = options.courses?.membership[record.id];
 		const course = options.courses?.courses.find(c => c.id === courseId);
 		// Structural read keeps this unit compatible before U5's optional field lands.
@@ -92,6 +219,7 @@ export function sessionDigest(records: readonly ChatRecord[], options: { courses
 			: message.role === "custom" && message.customType === "practice-thinking" ? [{ messageId: message.id, text: String(object(message.details).text ?? "") }] : []);
 		return { id: record.id, title: record.title, date: record.createdAt, kind: record.kind ?? "teach", course: course ? { id: course.id, name: course.name } : undefined,
 			plan: { nodes: progress.sections, edges: record.tree?.edges ?? [], coverage: progress.label }, conclusion,
+			visuals: visualsByChat.get(record.id) ?? [],
 			evidence, focusAreas: focusAreas.sort((a, b) => Number(b.severity) - Number(a.severity)),
 			sideQuestions: record.sideChats?.map(thread => ({ anchor: thread.anchor.blockText, messages: thread.messages.map(m => ({ role: m.role, text: m.text })) })) ?? [],
 			learnerProse, teacherProse };
@@ -146,7 +274,9 @@ export function sessionDigest(records: readonly ChatRecord[], options: { courses
 		if (changed) note(what);
 		resync();
 	};
+	const visualItems = sanitized.flatMap(session => session.visuals as unknown as Obj[]);
 	if (!fits()) {
+		shrink("visual briefs and notes shortened (300 chars)", visualItems, item => clipFields(item, ["brief", "notes"], 300));
 		shrink("explanations and thinking shortened on correct or ungraded items", others, item => clipFields(item, THINK, 240));
 		trimProse("learner and side-question text shortened (600 chars)", 600);
 		shrink("options and explanations removed from correct or ungraded items", others, item => { let c = false; for (const f of ["options", "correctOptions", ...THINK]) if (f in item) { delete item[f]; c = true; } return c; });

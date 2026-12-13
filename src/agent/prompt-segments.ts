@@ -134,7 +134,11 @@ export function allSegmentPaths(): string[] {
 }
 
 /** Notes intentionally omit the Socratic base and question mechanics. */
-export function notesInstructions(): string {
- return [fs.readFileSync(path.join(PROMPTS_DIR, "notes", "00-revision.md"), "utf-8"),
- ...["15-accuracy.md", "40-formatting.md"].map(file => fs.readFileSync(path.join(PROMPTS_DIR, "shared", file), "utf-8"))].join("\n\n---\n\n");
+export function notesInstructions(opts: { visualEnabled?: boolean; hasSessionSources?: boolean } = {}): string {
+	const includeVisuals = opts.visualEnabled !== false || opts.hasSessionSources === true;
+	return [
+		fs.readFileSync(path.join(PROMPTS_DIR, "notes", "00-revision.md"), "utf-8"),
+		...(includeVisuals ? [fs.readFileSync(path.join(PROMPTS_DIR, "notes", "20-visuals.md"), "utf-8")] : []),
+		...["15-accuracy.md", "40-formatting.md"].map(file => fs.readFileSync(path.join(PROMPTS_DIR, "shared", file), "utf-8")),
+	].join("\n\n---\n\n");
 }
