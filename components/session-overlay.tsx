@@ -7,6 +7,7 @@ import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/comp
 import { renderMermaid, resolvedChartFont } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
 import { Hint } from "@/components/ui/hint";
+import { isThemeAwareVisual } from "@/src/core";
 import { SvgImage } from "@/components/artifacts/svg-image";
 import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
 
@@ -41,7 +42,7 @@ export interface SessionImage {
 
 export const SessionMermaidContext = createContext<{
 	openMermaid: (chart: string) => void;
-	openFigure: (svg: string, inverted: boolean) => void;
+	openFigure: (svg: string, inverted: boolean, opts?: { themed?: boolean }) => void;
 	openImage?: (image: SessionImage) => void;
 } | null>(null);
 
@@ -120,12 +121,14 @@ export function MermaidOverlay({
 	svg: rawSvg,
 	image,
 	inverted = false,
+	themed,
 	onClose,
 }: {
 	chart?: string;
 	svg?: string;
 	image?: SessionImage;
 	inverted?: boolean;
+	themed?: boolean;
 	onClose: () => void;
 }) {
 	// ── chart render (synchronous via pele); figure mode uses the raw svg ──
@@ -141,6 +144,7 @@ export function MermaidOverlay({
 	}, [image, rawSvg, chart, chartFont, fontEpoch, chartId, attempt]);
 	const svg = image ? null : rawSvg !== undefined ? rawSvg : (diagram?.svg ?? null);
 	const error = image || rawSvg !== undefined ? null : (diagram?.error ?? null);
+	const isThemedFigure = themed ?? (!inverted && rawSvg !== undefined && isThemeAwareVisual({ svg: rawSvg }));
 
 	const layer = useInteractionLayer({
 		kind: "view", enabled: true, rootRef,
@@ -307,8 +311,8 @@ export function MermaidOverlay({
 							) : rawSvg !== undefined ? (
 								<div
 									data-lh-overlay-chart
-									className="bg-white"
-									style={inverted ? { filter: "invert(1) hue-rotate(180deg)" } : undefined}
+									className={isThemedFigure ? "rounded-lg border border-border/60 bg-card" : "bg-white"}
+									style={!isThemedFigure && inverted ? { filter: "invert(1) hue-rotate(180deg)" } : undefined}
 								>
 									<SvgImage svg={svg ?? ""} className="block h-auto w-full" />
 								</div>
