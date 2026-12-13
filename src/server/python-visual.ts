@@ -920,7 +920,7 @@ async function extractVideoPosterAndKeyframes(opts: {
 	const keyframes: PythonVisualKeyframe[] = [];
 	let middleBuf: Buffer | null = null;
 	for (const target of targets) {
-		const outPath = path.join(opts.tmpDir, target.filename);
+		const outPath = path.join(/* turbopackIgnore: true */ opts.tmpDir, target.filename);
 		const buf = await extractSingleFrameFfmpeg({
 			ffmpegPath: opts.ffmpegPath,
 			mediaPath: opts.mediaPath,
@@ -1198,7 +1198,7 @@ export async function runPythonVisualScript(input: RunPythonVisualScriptInput): 
 				};
 			}
 
-			const svg = await fs.readFile(svgPath, "utf8");
+			const svg = await fs.readFile(/* turbopackIgnore: true */ svgPath, "utf8");
 			if (!svg.includes("<svg")) {
 				return {
 					ok: false,
@@ -1299,7 +1299,7 @@ export async function runPythonVisualScript(input: RunPythonVisualScriptInput): 
 			};
 		}
 
-		const stat = await fs.stat(mediaPath);
+		const stat = await fs.stat(/* turbopackIgnore: true */ mediaPath);
 		if (stat.size <= 0) {
 			return {
 				ok: false,
