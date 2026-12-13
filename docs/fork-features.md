@@ -23,6 +23,20 @@ Generate a new `notes` session from existing sessions without recursively includ
 - **Where to open and list:** Select **Make handout** from the session header, the sidebar session row menu, the **Session complete** controls, or `/handout` in the composer. Open **Notes & handouts** at the bottom of the sessions sidebar to view existing notes and handouts (filtered by the active course) or create a new one.
 - **Generation:** the request returns as soon as the notes session exists; the session streams the handout. A long session is never refused: the evidence is trimmed in a fixed order (teacher prose, explanations and thinking, then correct answers last-first) and every wrong and don't-know answer is kept. The handout states what was trimmed. If generation fails to start, nothing is left behind; if the model fails mid-way, the notes session stays and **Retry** continues it in place.
 
+## Theme-integrated SVG & Python Illustrator (Matplotlib / Manim)
+
+The `visual` tool runs a dedicated Illustrator (`visualMaker`) sub-agent that produces diagrams, plots, annotated figures, and animated explanations:
+
+- **Theme-integrated vector SVGs:** When enabled, Illustrator authors SVGs using LearnHarness semantic `--lh-*` theme tokens so figures adapt cleanly across dark, light, and custom themes without contrast issues.
+- **Python animations & plots (Matplotlib / Manim):** When enabled and a local Python 3 environment with Matplotlib, FFmpeg, and/or Manim is available, Illustrator can execute local Python scripts to produce exact vector plots (`matplotlib_svg`) and animated illustrated examples (`matplotlib_animation` / `manim` MP4, WebM, or GIF media), inspecting rendered keyframes before delivery.
+- **Settings → Agent → Illustrator (Visual maker):** Configure **Use Strong model for Illustrator** (`agent.visual.preferStrongModel`, off by default — routes `visualMaker` to your `Strong` model slot when no per-role override is pinned), **Theme-integrated vector SVGs** (`agent.visual.themeAwareSvg`, on by default), and **Python animations (Matplotlib / Manim)** (`agent.visual.pythonAnimations`, on by default). Compact status pills under the Python toggle report detected local readiness for `Python 3`, `Matplotlib`, `FFmpeg`, and `Manim` via `GET /api/visual-media/capabilities`.
+
+### Illustrator handoff in Handouts & Notes
+
+- **Reuse session visuals (`embed_session_visual`):** Handout and Quick Notes (`notes`) sessions can embed diagrams, annotated images, and animations directly from the source teaching session(s) using `embed_session_visual` instead of redrawing them.
+- **Author fresh visuals (`visual`):** Quick Notes and handout sessions can also invoke `visual` directly when a summary or mistake breakdown benefits from a new diagram, plot, or animation.
+- **Markdown export with visuals:** Exporting a session or handout to Markdown preserves embedded visuals cleanly alongside the exported notes.
+
 ## Number keys 1–9
 
 While a select question is expanded and active in the question dock, press **1–9** to select or toggle the visible answer row at that position (including **I don't know** and **Other…**). Selecting does not submit; press **Enter** to submit. Digits keep their normal meaning inside typing fields and during IME composition.

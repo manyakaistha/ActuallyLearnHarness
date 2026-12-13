@@ -29,6 +29,7 @@ import type {
 	ModelsSettings,
 	ModelSlot,
 	RoleModelOverride,
+	VisualSettings,
 } from "../core/settings.ts";
 import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MCP_PORT_MAX, MCP_PORT_MIN, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
@@ -177,7 +178,7 @@ function parseBooleanMap(value: unknown, field: string): { map?: Record<string, 
 	return { map: out };
 }
 
-/** agent: { workerRequestConcurrency?, models?, tools?, prompts? } — model/thinking validity against
+/** agent: { workerRequestConcurrency?, models?, tools?, prompts?, search?, graphTools?, fileAccess?, visual? } — model/thinking validity against
  *  the catalog is checked by the route (validateChatSettings discipline);
  *  prompt switch-on membership is checked by the route (needs the store). */
 export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentSettings> {
@@ -254,6 +255,21 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 			return { ok: false, error: "fileAccess.folders must be absolute on the server filesystem (or start with ~/)" };
 		}
 		settings.fileAccess = parsed.settings;
+	}
+	if (raw.visual !== undefined) {
+		const visual = asRecord(raw.visual);
+		if (!visual) return { ok: false, error: "visual must be an object" };
+		const parsedVisual: VisualSettings = {};
+		for (const field of ["preferStrongModel", "themeAwareSvg", "pythonAnimations"] as const) {
+			const value = visual[field];
+			if (value !== undefined) {
+				if (typeof value !== "boolean") {
+					return { ok: false, error: `visual.${field} must be a boolean` };
+				}
+				parsedVisual[field] = value;
+			}
+		}
+		settings.visual = parsedVisual;
 	}
 	return { ok: true, settings };
 }

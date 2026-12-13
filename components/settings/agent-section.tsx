@@ -74,6 +74,7 @@ import {
 	type ModelSlotName,
 	type ModelsSettings,
 	type SearchEngineId,
+	type VisualSettings,
 } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
@@ -213,6 +214,16 @@ export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics
  *  explicit-off record stays visible as stored. Pure — exported for tests. */
 export function composeGraphTools(agent: AgentSettings | undefined, on: boolean): AgentSettings {
 	return { ...agent, graphTools: { enabled: on } };
+}
+
+/** Compose one Illustrator / visual-maker preference toggle, preserving all
+ *  sibling agent settings and existing visual flags. Pure — exported for tests. */
+export function composeVisualSetting<K extends keyof VisualSettings>(
+	agent: AgentSettings | undefined,
+	key: K,
+	value: NonNullable<VisualSettings[K]>,
+): AgentSettings {
+	return { ...agent, visual: { ...agent?.visual, [key]: value } };
 }
 
 /** Compose: one slot's model/thinking override. Empty model = absent
@@ -402,6 +413,14 @@ export function AgentSection({
 	/** Which search engines have a key (/api/keys) — the no-keys-anywhere
 	 *  state grays the row; per-engine marks ride the menu rows. */
 	const [engineKeys, setEngineKeys] = useState<Partial<Record<SearchEngineId, boolean>>>({});
+	/** Best-effort local Python/Manim runtime readiness (/api/visual-media/capabilities). */
+	const [visualCaps, setVisualCaps] = useState<{
+		available: boolean;
+		pythonPath: string | null;
+		matplotlib: boolean;
+		manim: boolean;
+		ffmpeg: boolean;
+	} | null>(null);
 	const [prompts, setPrompts] = useState<PromptView | null>(null);
 	const [promptListStatus, setPromptListStatus] = useState<"loading" | "ready" | "failed">("loading");
 	const promptRead = useRef<AbortController | null>(null);
@@ -460,6 +479,7 @@ export function AgentSection({
 	});
 
 	useEffect(() => {
+		const capsController = new AbortController();
 		void readPrompts();
 		fetch("/api/keys")
 			.then((r) => r.json())
@@ -471,7 +491,29 @@ export function AgentSection({
 				setEngineKeys(present);
 			})
 			.catch(() => {});
-		return () => promptRead.current?.abort();
+		fetch("/api/visual-media/capabilities", { signal: capsController.signal })
+			.then((r) => (r.ok ? r.json() : null))
+			.then((body: {
+				available?: boolean;
+				pythonPath?: string | null;
+				matplotlib?: boolean;
+				manim?: boolean;
+				ffmpeg?: boolean;
+			} | null) => {
+				if (capsController.signal.aborted || !body) return;
+				setVisualCaps({
+					available: Boolean(body.available),
+					pythonPath: typeof body.pythonPath === "string" ? body.pythonPath : null,
+					matplotlib: Boolean(body.matplotlib),
+					manim: Boolean(body.manim),
+					ffmpeg: Boolean(body.ffmpeg),
+				});
+			})
+			.catch(() => {});
+		return () => {
+			promptRead.current?.abort();
+			capsController.abort();
+		};
 	}, [readPrompts]);
 
 	// The reason line re-reads /api/search AFTER an engine write lands —
@@ -921,6 +963,72 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
+			</SettingsGroup>
+
+			<SettingsGroup label="Illustrator (Visual maker)" testid="group-illustrator">
+				<SettingsRow
+					label="Use Strong model for Illustrator"
+					hint="Route Illustrator to your Strong model instead of the Vision slot so larger models author rich vector SVGs and Python animations."
+					testid="visual-prefer-strong-row"
+				>
+					<Toggle
+						checked={resolvedAgent.visual.preferStrongModel}
+						label="Use Strong model for Illustrator"
+						onChange={(on) => onSectionChange(composeVisualSetting(agent, "preferStrongModel", on))}
+					/>
+				</SettingsRow>
+				<SettingsRow
+					label="Theme-integrated vector SVGs"
+					hint="Author SVGs with LearnHarness theme tokens so diagrams adapt cleanly to dark, light, and custom themes."
+					testid="visual-theme-svg-row"
+				>
+					<Toggle
+						checked={resolvedAgent.visual.themeAwareSvg}
+						label="Theme-integrated vector SVGs"
+						onChange={(on) => onSectionChange(composeVisualSetting(agent, "themeAwareSvg", on))}
+					/>
+				</SettingsRow>
+				<SettingsRow
+					label="Python animations (Matplotlib / Manim)"
+					hint="Allow Illustrator to run local Python scripts with Matplotlib or Manim for exact plots and animated illustrated examples."
+					testid="visual-python-animations-row"
+				>
+					<Toggle
+						checked={resolvedAgent.visual.pythonAnimations}
+						label="Python animations (Matplotlib / Manim)"
+						onChange={(on) => onSectionChange(composeVisualSetting(agent, "pythonAnimations", on))}
+					/>
+				</SettingsRow>
+				<div data-testid="visual-runtime-capabilities" className="flex flex-wrap items-center gap-1.5 py-0.5 text-[11px]">
+					<span className="text-muted-foreground/70">Runtime:</span>
+					{[
+						{ id: "python", label: "Python 3", ready: Boolean(visualCaps?.pythonPath) },
+						{ id: "matplotlib", label: "Matplotlib", ready: Boolean(visualCaps?.matplotlib) },
+						{ id: "ffmpeg", label: "FFmpeg", ready: Boolean(visualCaps?.ffmpeg) },
+						{ id: "manim", label: "Manim", ready: Boolean(visualCaps?.manim) },
+					].map((cap) => (
+						<span
+							key={cap.id}
+							data-testid={`visual-cap-${cap.id}`}
+							title={
+								visualCaps === null
+									? `${cap.label}: checking…`
+									: cap.ready
+										? `${cap.label}: detected`
+										: `${cap.label}: not installed`
+							}
+							className={cn(
+								"inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-ui",
+								cap.ready
+									? "border-success/40 bg-success/10 text-success"
+									: "border-border/60 bg-muted/40 text-muted-foreground/70",
+							)}
+						>
+							<span aria-hidden>{cap.ready ? "●" : "○"}</span>
+							<span>{cap.label}</span>
+						</span>
+					))}
+				</div>
 			</SettingsGroup>
 
 			<SettingsGroup label="Context" testid="group-context">
