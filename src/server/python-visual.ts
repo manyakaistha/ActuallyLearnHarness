@@ -152,7 +152,7 @@ interface PythonProbeSpecs {
 async function probePythonBinary(pythonBin: string, env: NodeJS.ProcessEnv): Promise<PythonProbeSpecs | null> {
 	try {
 		const { stdout } = await execFileAsync(
-			pythonBin,
+			/* turbopackIgnore: true */ pythonBin,
 			[
 				"-c",
 				"import importlib.util, json; print(json.dumps({m: bool(importlib.util.find_spec(m)) for m in ('matplotlib', 'numpy', 'PIL', 'manim')}))",
@@ -173,7 +173,7 @@ async function probePythonBinary(pythonBin: string, env: NodeJS.ProcessEnv): Pro
 
 async function probeBinary(bin: string, args: string[], env: NodeJS.ProcessEnv): Promise<boolean> {
 	try {
-		await execFileAsync(bin, args, {
+		await execFileAsync(/* turbopackIgnore: true */ bin, args, {
 			timeout: CAPABILITY_TIMEOUT_MS,
 			windowsHide: true,
 			env,
@@ -357,7 +357,7 @@ async function runIsolatedProcess(opts: {
 
 	let child;
 	try {
-		child = spawn(opts.command, opts.args, {
+		child = spawn(/* turbopackIgnore: true */ opts.command, opts.args, {
 			cwd: opts.cwd,
 			env: opts.env,
 			shell: false,
@@ -407,7 +407,7 @@ async function runIsolatedProcess(opts: {
 				termination = Promise.resolve();
 			} else {
 				termination = new Promise<void>((done) => {
-					const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+					const killer = spawn(/* turbopackIgnore: true */ "taskkill", ["/PID", String(child.pid), "/T", "/F"], {
 						stdio: "ignore",
 						windowsHide: true,
 						shell: false,
@@ -802,10 +802,10 @@ interface MediaProbeInfo {
 }
 
 async function probeVideoWithFfmpeg(ffmpegPath: string, mediaPath: string, env: NodeJS.ProcessEnv): Promise<MediaProbeInfo> {
-	const ffprobeCandidate = path.join(path.dirname(ffmpegPath), process.platform === "win32" ? "ffprobe.exe" : "ffprobe");
+	const ffprobeCandidate = path.join(/* turbopackIgnore: true */ path.dirname(ffmpegPath), process.platform === "win32" ? "ffprobe.exe" : "ffprobe");
 	try {
 		const { stdout } = await execFileAsync(
-			ffprobeCandidate,
+			/* turbopackIgnore: true */ ffprobeCandidate,
 			[
 				"-v",
 				"error",
@@ -835,7 +835,7 @@ async function probeVideoWithFfmpeg(ffmpegPath: string, mediaPath: string, env: 
 	}
 
 	try {
-		await execFileAsync(ffmpegPath, ["-i", mediaPath], {
+		await execFileAsync(/* turbopackIgnore: true */ ffmpegPath, ["-i", mediaPath], {
 			timeout: 10_000,
 			windowsHide: true,
 			env,

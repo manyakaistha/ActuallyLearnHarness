@@ -41,7 +41,7 @@ function sha512Base64(filePath) {
 
 if (!skipBuild) {
 	fs.rmSync(DIST, { recursive: true, force: true });
-	fs.rmSync(path.join(ROOT, ".next", "standalone"), { recursive: true, force: true });
+	fs.rmSync(path.join(ROOT, ".next"), { recursive: true, force: true });
 	run("npm", ["run", "build"]);
 	run(process.execPath, ["scripts/smoke-provider-runtime.mjs"]);
 	run(process.execPath, ["scripts/build-server.mjs"]);
