@@ -95,7 +95,7 @@ export function createDataSync(options: Options) {
 	}
 	async function gitBytes(args: string[], signal?: AbortSignal): Promise<Buffer> {
 		// Never let git discover an enclosing application/source repository.
-		if (!["init", "ls-remote"].includes(args[0]!) && !fs.lstatSync(path.join(directory, ".git"), { throwIfNoEntry: false })?.isDirectory()) throw new Error("The data folder must have its own standalone git repository");
+		if (!["init", "ls-remote"].includes(args[0]!) && !fs.lstatSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ directory, ".git"), { throwIfNoEntry: false })?.isDirectory()) throw new Error("The data folder must have its own standalone git repository");
 		return new Promise((resolve, reject) => {
 			execFile("git", ["-c", "core.quotePath=false", "-c", "commit.gpgsign=false", ...args], {
 				cwd: directory, signal, timeout: 20_000, maxBuffer: 64 * 1024 * 1024, encoding: "buffer",
@@ -230,7 +230,7 @@ export function createDataSync(options: Options) {
 		catch (error) {
 			if (!(await git(["diff", "--name-only", "--diff-filter=U"], signal)).trim()) throw error;
 			await resolveFiles(signal);
-			if (fs.existsSync(path.join(directory, ".git"))) await guard(signal);
+			if (fs.existsSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ directory, ".git"))) await guard(signal);
 			await git(["commit", "--no-edit"], signal);
 		}
 		const after = (await git(["rev-parse", "HEAD"], signal)).trim();
@@ -249,7 +249,7 @@ export function createDataSync(options: Options) {
 		try {
 			options.assertIdle?.();
 			release = options.acquire?.();
-			if (fs.existsSync(path.join(directory, ".git"))) await guard(signal);
+			if (fs.existsSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ directory, ".git"))) await guard(signal);
 			await operation(signal);
 			save({ lastError: null });
 		} catch (error) {
@@ -261,7 +261,7 @@ export function createDataSync(options: Options) {
 	}
 	async function status(): Promise<DataSyncStatus> {
 		const saved = read();
-		if (!fs.existsSync(path.join(directory, ".git"))) return { ...saved, branch: null, ahead: 0, behind: 0, dirtyCount: 0, running: locks.has(directory) };
+		if (!fs.existsSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ directory, ".git"))) return { ...saved, branch: null, ahead: 0, behind: 0, dirtyCount: 0, running: locks.has(directory) };
 		const branch = (await maybe(["symbolic-ref", "--short", "HEAD"]))?.trim() || null;
 		const counts = (await maybe(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]))?.trim().split(/\s+/).map(Number) ?? [0, 0];
 		const dirty = (await maybe(["status", "--porcelain", "-z"]))?.split("\0").filter(Boolean) ?? [];
@@ -292,7 +292,7 @@ export function createDataSync(options: Options) {
 			options.assertIdle?.();
 			fs.mkdirSync(directory, { recursive: true });
 			await run(async signal => {
-				if (!fs.existsSync(path.join(directory, ".git"))) {
+				if (!fs.existsSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ directory, ".git"))) {
 					const refs = await git(["ls-remote", "--symref", remote, "HEAD"], signal);
 					const remoteBranch = /^ref: refs\/heads\/(.+)	HEAD$/m.exec(refs)?.[1] ?? "main";
 					await git(["init", "-b", remoteBranch], signal);

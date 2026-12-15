@@ -1061,16 +1061,16 @@ async function persistVisualMedia(opts: {
 
 	const id = crypto.randomUUID();
 	const mediaFile = `${id}${opts.ext}`;
-	const mediaDest = path.join(PATHS.visualMedia, mediaFile);
+	const mediaDest = path.join(/* turbopackIgnore: true */ PATHS.visualMedia, mediaFile);
 	assertDataStoreWritable(mediaDest);
-	await fs.copyFile(opts.sourceMediaPath, mediaDest);
+	await fs.copyFile(/* turbopackIgnore: true */ opts.sourceMediaPath, /* turbopackIgnore: true */ mediaDest);
 
 	let posterFile: string | undefined;
 	if (opts.posterPng && opts.posterPng.length > 0) {
 		const candidatePoster = `${id}.poster.png`;
-		const posterDest = path.join(PATHS.visualMedia, candidatePoster);
+		const posterDest = path.join(/* turbopackIgnore: true */ PATHS.visualMedia, candidatePoster);
 		assertDataStoreWritable(posterDest);
-		await fs.writeFile(posterDest, opts.posterPng);
+		await fs.writeFile(/* turbopackIgnore: true */ posterDest, opts.posterPng);
 		posterFile = candidatePoster;
 	}
 
@@ -1398,8 +1398,8 @@ export function resolveVisualMediaFile(file: string): { filePath: string; mimeTy
 	const mimeType = MIME_BY_EXT[ext];
 	if (!mimeType) return null;
 
-	const baseDir = path.resolve(PATHS.visualMedia);
-	const resolved = path.resolve(baseDir, file);
+	const baseDir = path.resolve(/* turbopackIgnore: true */ PATHS.visualMedia);
+	const resolved = path.resolve(/* turbopackIgnore: true */ baseDir, file);
 	const relative = path.relative(baseDir, resolved);
 	if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
 		return null;

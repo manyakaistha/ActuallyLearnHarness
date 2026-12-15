@@ -40,7 +40,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ file: strin
 
 	let stat: fsSync.Stats;
 	try {
-		stat = await fs.lstat(resolved.filePath);
+		stat = await fs.lstat(/* turbopackIgnore: true */ resolved.filePath);
 	} catch {
 		return Response.json({ error: "Visual media file not found" }, { status: 404 });
 	}
@@ -70,7 +70,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ file: strin
 		}
 
 		const chunkSize = range.end - range.start + 1;
-		const stream = fsSync.createReadStream(resolved.filePath, { start: range.start, end: range.end });
+		const stream = fsSync.createReadStream(/* turbopackIgnore: true */ resolved.filePath, { start: range.start, end: range.end });
 		const body = Readable.toWeb(stream) as unknown as BodyInit;
 		return new Response(body, {
 			status: 206,
@@ -92,7 +92,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ file: strin
 		});
 	}
 
-	const stream = fsSync.createReadStream(resolved.filePath);
+	const stream = fsSync.createReadStream(/* turbopackIgnore: true */ resolved.filePath);
 	const body = Readable.toWeb(stream) as unknown as BodyInit;
 	return new Response(body, {
 		status: 200,
