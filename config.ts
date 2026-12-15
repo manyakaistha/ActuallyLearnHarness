@@ -95,7 +95,9 @@ export const PATHS = {
 	},
 	/** Rendered animation media (MP4/WebM/GIF + posters) produced by the visual maker. */
 	get visualMedia(): string {
-		return path.join(/* turbopackIgnore: true */ locationState().currentDir, "visual-media");
+		// Keep the segment non-constant so post-bundle file tracing cannot match app/api/visual-media/.
+		const segment = `visual-${process.env.LH_VISUAL_MEDIA_SUBDIR || "media"}`;
+		return path.join(/* turbopackIgnore: true */ locationState().currentDir, segment);
 	},
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
 	 * raw provider stream recordings (src/agent/provider-events.ts). */
