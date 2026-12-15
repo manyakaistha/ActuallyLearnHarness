@@ -743,7 +743,7 @@ ${postHook}
 
 async function fileExistsNonEmpty(filePath: string): Promise<boolean> {
 	try {
-		const stat = await fs.stat(filePath);
+		const stat = await fs.stat(/* turbopackIgnore: true */ filePath);
 		return stat.isFile() && stat.size > 0;
 	} catch {
 		return false;
@@ -751,16 +751,16 @@ async function fileExistsNonEmpty(filePath: string): Promise<boolean> {
 }
 
 async function findFirstMatchingFile(dir: string, extensions: string[]): Promise<string | null> {
-	const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+	const entries = await fs.readdir(/* turbopackIgnore: true */ dir, { withFileTypes: true }).catch(() => []);
 	for (const ext of extensions) {
-		const preferred = path.join(dir, `output${ext}`);
+		const preferred = path.join(/* turbopackIgnore: true */ dir, `output${ext}`);
 		if (await fileExistsNonEmpty(preferred)) return preferred;
 	}
 	for (const ext of extensions) {
 		for (const entry of entries) {
 			if (!entry.isFile()) continue;
 			if (entry.name.toLowerCase().endsWith(ext)) {
-				const full = path.join(dir, entry.name);
+				const full = path.join(/* turbopackIgnore: true */ dir, entry.name);
 				if (await fileExistsNonEmpty(full)) return full;
 			}
 		}
@@ -769,13 +769,13 @@ async function findFirstMatchingFile(dir: string, extensions: string[]): Promise
 }
 
 async function findManimVideoFile(mediaDir: string): Promise<string | null> {
-	const videosRoot = path.join(mediaDir, "videos");
+	const videosRoot = path.join(/* turbopackIgnore: true */ mediaDir, "videos");
 	const found: string[] = [];
 
 	async function walk(dir: string): Promise<void> {
-		const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+		const entries = await fs.readdir(/* turbopackIgnore: true */ dir, { withFileTypes: true }).catch(() => []);
 		for (const entry of entries) {
-			const full = path.join(dir, entry.name);
+			const full = path.join(/* turbopackIgnore: true */ dir, entry.name);
 			if (entry.isDirectory()) {
 				if (entry.name === "partial_movie_files") continue;
 				await walk(full);
@@ -883,7 +883,7 @@ async function extractSingleFrameFfmpeg(opts: {
 		});
 		if (res.aborted || res.timedOut) return null;
 		if (res.exitCode === 0 && (await fileExistsNonEmpty(opts.outPath))) {
-			return fs.readFile(opts.outPath);
+			return fs.readFile(/* turbopackIgnore: true */ opts.outPath);
 		}
 		return null;
 	};
@@ -1009,7 +1009,7 @@ print(json.dumps(meta))
 		let middleBuf: Buffer | null = null;
 		for (const item of parsed.files ?? []) {
 			if (await fileExistsNonEmpty(item.path)) {
-				const buf = await fs.readFile(item.path);
+				const buf = await fs.readFile(/* turbopackIgnore: true */ item.path);
 				keyframes.push({ label: item.label, pngBase64: buf.toString("base64") });
 				if (item.label.startsWith("middle")) middleBuf = buf;
 			}
@@ -1210,9 +1210,9 @@ export async function runPythonVisualScript(input: RunPythonVisualScriptInput): 
 			}
 
 			let previewPngBase64: string;
-			const pngPath = path.join(tmpDir, "output.png");
+			const pngPath = path.join(/* turbopackIgnore: true */ tmpDir, "output.png");
 			if (await fileExistsNonEmpty(pngPath)) {
-				previewPngBase64 = (await fs.readFile(pngPath)).toString("base64");
+				previewPngBase64 = (await fs.readFile(/* turbopackIgnore: true */ pngPath)).toString("base64");
 			} else {
 				previewPngBase64 = await rasterizeSvgFallback(svg, palette.surface);
 			}

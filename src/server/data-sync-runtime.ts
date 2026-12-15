@@ -76,7 +76,7 @@ export async function initializeDataSync(): Promise<void> {
 		watcher?.close();
 		if (timer) clearTimeout(timer);
 		try {
-			if (!fs.existsSync(PATHS.data)) mkdirDataDirectory(PATHS.data);
+			if (!fs.existsSync(/* turbopackIgnore: true */ PATHS.data)) mkdirDataDirectory(PATHS.data);
 			watcher = fs.watch(PATHS.data, { recursive: true, persistent: false }, (_event, name) => {
 				const file = String(name ?? "").replaceAll("\\", "/");
 				if (file.split("/").includes(".git") || /^(?:debug|jobs|node_modules)\//.test(file) || file.includes(".tmp-") || file === "graph/positions.json" || /^plugins\/[^/]+\/dist\//.test(file)) return;
@@ -103,5 +103,5 @@ export function readDataSyncConflict(copy: string): Buffer {
 	if (!notices.some(n => n.copy === copy)) throw new Error("Unknown conflict copy");
 	const file = path.resolve(PATHS.data, copy);
 	if (!file.startsWith(path.resolve(PATHS.data) + path.sep)) throw new Error("Invalid conflict path");
-	return fs.readFileSync(file);
+	return fs.readFileSync(/* turbopackIgnore: true */ file);
 }

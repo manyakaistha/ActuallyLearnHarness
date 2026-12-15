@@ -81,12 +81,12 @@ export function createDataSync(options: Options) {
 	const configFile = path.resolve(options.configFile);
 	if (configFile === directory || configFile.startsWith(directory + path.sep)) throw new Error("Sync config must live outside the data directory");
 	function read(): Saved {
-		try { return { ...defaults, ...JSON.parse(fs.readFileSync(configFile, "utf8"))[directory] }; }
+		try { return { ...defaults, ...JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ configFile, "utf8"))[directory] }; }
 		catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ...defaults, notices: [] }; throw error; }
 	}
 	function save(patch: Partial<Saved>) {
 		let all: Record<string, Saved> = {};
-		try { all = JSON.parse(fs.readFileSync(configFile, "utf8")); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+		try { all = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ configFile, "utf8")); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 		all[directory] = { ...read(), ...patch };
 		fs.mkdirSync(path.dirname(configFile), { recursive: true });
 		const tmp = `${configFile}.tmp-${randomUUID()}`;
@@ -125,7 +125,7 @@ export function createDataSync(options: Options) {
 			});
 		}
 		async function findNestedGit(dir: string) {
-			for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+			for (const entry of fs.readdirSync(/* turbopackIgnore: true */ dir, { withFileTypes: true })) {
 				if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
 				const full = path.join(dir, entry.name);
 				if (entry.name === ".git") {
@@ -141,7 +141,7 @@ export function createDataSync(options: Options) {
 		for (const file of files) {
 			if (file.split("/").some(secret)) throw new Error(`Secret guard: remove ${file} from the data folder before syncing.`);
 			const full = path.join(directory, file);
-			if (fs.lstatSync(full).isSymbolicLink()) throw new Error(`Sync refuses symbolic links: ${file}`);
+			if (fs.lstatSync(/* turbopackIgnore: true */ full).isSymbolicLink()) throw new Error(`Sync refuses symbolic links: ${file}`);
 		}
 	}
 	async function checkTree(ref: string, signal: AbortSignal) {
