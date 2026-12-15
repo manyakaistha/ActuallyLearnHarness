@@ -55,7 +55,7 @@ test("notes creation, immediate generation, follow-up and clean export; legacy k
  assert.equal(sessionMarkdown([newUserMessage("topic")], { notes: true }), "");
  const legacyExport = await exportMarkdown(new Request(`http://localhost/api/chats/${legacy.id}/markdown`), { params: Promise.resolve({ id: legacy.id }) });
  assert.equal(legacyExport.status, 200);
- assert.equal(await legacyExport.text(), "# Legacy");
+ assert.match(await legacyExport.text(), /^# Legacy\n\n\*\*Created:\*\* /);
 });
 
 test("course sources remain discoverable, reads stay bounded, and a reopened notes session retains context", async () => {

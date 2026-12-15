@@ -1,6 +1,6 @@
 # Personal fork features
 
-This guide covers what this personal fork adds on top of upstream LearnHarness 0.8.
+This guide covers what this personal fork adds on top of upstream LearnHarness 0.9.
 
 ## Session conclusion
 
@@ -85,7 +85,7 @@ Details: [research mode reference](research-mode.md). See the [research paper mo
 ## Pre-existing fork features
 
 - **Courses:** Group sessions and attached/uploaded folders into courses with live transitive **Includes**, inherited graph views, and course-scoped file and graph tools. See [courses](courses.md).
-- **Antigravity multi-account:** Connect multiple Google Antigravity CLI accounts with isolated credential profiles and automatic quota failover. See [Google Antigravity](antigravity.md).
+- **Antigravity (ACP):** Uses upstream LearnHarness 0.9's native ACP Antigravity CLI integration (with native conversation continuation and MCP tools). See [Antigravity (ACP)](antigravity-acp.md).
 - **Custom data directory:** Change, copy (keep or delete old data), switch, or reset the learning-data folder in **Settings → General → Data directory**, with a startup recovery prompt if a configured folder is unavailable. See [getting started](getting-started.md#data-privacy-and-usage) for default paths.
 - **Quick Notes (revision notes):** Start a `notes` session from the new-session page (**Quick Notes**) or `/notes`, with **Go deeper**, **Quiz me on this**, and **Export Markdown** actions.
 - **Automatic and resumable extraction:** Background proposition and chain extraction runs when `graph.enabled` is on and uncovered teacher prose reaches `graph.extractionChunkTokens` (default 4096, minimum 500), preserving completed chunks if a run fails. See [architecture](architecture.md) and [getting started](getting-started.md#extract-into-the-graph).

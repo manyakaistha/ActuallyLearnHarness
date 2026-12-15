@@ -24,7 +24,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown; courseId?: unknown; practiceTarget?: unknown; paper?: unknown };
+	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown; courseId?: unknown; practiceTarget?: unknown; paper?: unknown } | null;
+	if (body === null || typeof body !== "object") return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	let courseId: string | null = null;
 	let courseState: ReturnType<typeof stores.courseStore.read> | null = null;
 	if (body.courseId !== undefined && body.courseId !== null) {

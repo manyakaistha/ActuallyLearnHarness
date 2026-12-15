@@ -4,8 +4,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideContextWindow } from "../src/server/side-context-budget.ts";
-import { ANTIGRAVITY_PROVIDER } from "../src/core/contracts/antigravity.ts";
-import { ANTIGRAVITY_API } from "../src/agent/antigravity/provider.ts";
+import { ANTIGRAVITY_API, ANTIGRAVITY_PROVIDER } from "../src/agent/antigravity/constants.ts";
 
 const selected = { provider: "claude-code", id: "opus" };
 const stamp = { provider: "claude-code", api: "claude-code-cli", model: "opus" };

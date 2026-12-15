@@ -3,7 +3,7 @@ import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AUTH_FILE } from "../../../config.ts";
+import { AUTH_FILE, PATHS } from "../../../config.ts";
 import { comparisonPath, guardSourcePath, isWithin, realSourcePath as realOrMissing, resolvePolicy, type ResolvedFileAccessPolicy } from "./file-access.ts";
 
 /**
@@ -43,8 +43,21 @@ export const WALK_TIMEOUT_MS = 10_000;
  */
 const EXCLUDED_DIR_NAMES = new Set(["node_modules", ".git", "Library", ".Trash"]);
 
+// Plugin secrets, matching the writer in plugins/listening/src/settings-store.ts:
+// credentials.json and its ".credentials.json-<uuid>.tmp" in a plugin data folder.
+const PLUGIN_CREDENTIAL = /^(?:credentials\.json|\.credentials\.json-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp)$/i;
+
+/** Plugin data folders, as src/server/plugins.ts lays them out: core-plugin-data/<id> and plugins/<id>/data. */
+function isPluginCredential(absolute: string, dataDir: string): boolean {
+	const file = comparisonPath(absolute);
+	if (!PLUGIN_CREDENTIAL.test(path.basename(file))) return false;
+	const parts = path.relative(comparisonPath(dataDir), path.dirname(file)).toLowerCase().split(path.sep);
+	return (parts.length === 2 && parts[0] === "core-plugin-data") ||
+		(parts.length === 3 && parts[0] === "plugins" && parts[2] === "data");
+}
+
 export function isSensitivePath(absolute: string, home: string = os.homedir(), authFile: string = AUTH_FILE): boolean {
-	return isSharedSensitivePath(absolute, home, authFile);
+	return isSharedSensitivePath(absolute, home, authFile) || isPluginCredential(absolute, PATHS.data);
 }
 
 /** An unrelated inaccessible/broken protected root must not break ordinary
@@ -91,7 +104,8 @@ function sourcePathCheck(home = os.homedir()): (absolute: string) => boolean {
 	const homeRoots = sensitiveHomeLocations(home).map(protectedRealPath);
 	const files = credentialFiles(AUTH_FILE).map(protectedRealPath);
 	const credentialDir = protectedRealPath(path.dirname(AUTH_FILE));
-	return (absolute) => isSensitivePath(absolute, home) ||
+	const dataDir = protectedRealPath(PATHS.data);
+	return (absolute) => isSensitivePath(absolute, home) || isPluginCredential(absolute, dataDir) ||
 		homeRoots.some((p) => isWithin(absolute, p, true)) ||
 		files.some((p) => isWithin(absolute, p)) || isCredentialTemp(absolute, credentialDir, path.basename(comparisonPath(AUTH_FILE)));
 }

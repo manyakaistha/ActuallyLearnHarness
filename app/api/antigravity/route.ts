@@ -1,9 +1,6 @@
-import { antigravityResponse } from "@/src/server";
+import { antigravityInstallationResponse } from "@/src/server";
 
+/** Installation/version only; never reads auth status or makes a model request. */
 export async function GET(request: Request) {
-	return antigravityResponse(request);
-}
-
-export async function POST(request: Request) {
-	return antigravityResponse(request);
+	return antigravityInstallationResponse(request);
 }

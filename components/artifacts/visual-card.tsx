@@ -8,7 +8,7 @@ import { Toggle } from "@/components/settings/controls";
 import { useAppearance } from "@/components/settings/appearance";
 import { useSessionMermaid } from "@/components/session-overlay";
 import { downloadFile, slugFilename } from "@/components/artifacts/download";
-import { DispatchCard } from "@/components/artifacts/dispatch-card";
+import { DispatchCard, showsToolDispatch } from "@/components/artifacts/dispatch-card";
 import { SvgImage } from "@/components/artifacts/svg-image";
 import {
 	embedLearnerImage,
@@ -263,7 +263,7 @@ function AnimationOutputCard({
 }
 
 export function VisualCard({ part }: ArtifactPartProps) {
-	if (part.state !== "output-available") return null;
+	if (!showsToolDispatch(part)) return null;
 	return <DispatchCard toolCallId={part.toolCallId} kind="visual" />;
 }
 

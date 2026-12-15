@@ -14,7 +14,6 @@ import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
 import { ModelPickerPill } from "@/components/model-picker-pill";
-import { AntigravityAccountSwitcher } from "@/components/antigravity-account-switcher";
 import { Hint } from "@/components/ui/hint";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { useModelCatalog } from "@/components/model-catalog";
@@ -297,110 +296,102 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		if (kind !== "thinking") refresh();
 	};
 
-	const selectedModel = effectiveProvider && effectiveId ? `${effectiveProvider}:${effectiveId}` : undefined;
-
 	return (
-		<div className="flex items-center gap-1.5">
-			<div ref={containerRef} className="relative flex flex-wrap items-center gap-1.5" data-testid="model-control">
-				<ModelPickerPill data-testid="stats-provider" aria-label="Provider selector" aria-expanded={open === "provider"} onClick={() => openMenu("provider")}>
-					{effectiveProvider ? subscriptionLabel(`${effectiveProvider}:`) ?? effectiveProvider : "Provider"}
-				</ModelPickerPill>
-				{open === "provider" && <MenuShell anchorRef={containerRef} testid="provider-menu" preferredSide="up" onClose={() => { setOpen(null); return "closed"; }} menuClass="flex w-64 flex-col gap-1 rounded-xl border bg-card p-2 text-xs shadow-xl">
-					<SearchMenuList
-						items={catalog ? availableModelProviders(catalog.models) : undefined}
-						itemKey={(provider) => provider}
-						searchTerms={(provider) => [provider, subscriptionLabel(`${provider}:`) ?? provider]}
-						isSelected={(provider) => provider === effectiveProvider}
-						onPick={(provider) => {
-							if (effectiveProvider && effectiveId) remembered.current[effectiveProvider] = effectiveId;
-							const model = modelForProvider(catalog?.models ?? [], provider, remembered.current[provider]);
-							if (model) pickModel(model);
-						}}
-						renderItem={(provider) => <span>{subscriptionLabel(`${provider}:`) ?? provider} ({providerModels(catalog?.models ?? [], provider).length} models)</span>}
-						searchTestid="provider-search" listTestid="provider-list"
-						optionTestid={(provider) => `provider-option-${provider.replace(/[^a-z0-9-]/gi, "_")}`}
-						placeholder="Search providers…" ariaLabel="Search providers"
-						loading="Loading providers…" empty="No providers available."
+		<div ref={containerRef} className="relative flex flex-wrap items-center gap-1.5" data-testid="model-control">
+			<ModelPickerPill data-testid="stats-provider" aria-label="Provider selector" aria-expanded={open === "provider"} onClick={() => openMenu("provider")}>
+				{effectiveProvider ? subscriptionLabel(`${effectiveProvider}:`) ?? effectiveProvider : "Provider"}
+			</ModelPickerPill>
+			{open === "provider" && <MenuShell anchorRef={containerRef} testid="provider-menu" preferredSide="up" onClose={() => { setOpen(null); return "closed"; }} menuClass="flex w-64 flex-col gap-1 rounded-xl border bg-card p-2 text-xs shadow-xl">
+				<SearchMenuList
+					items={catalog ? availableModelProviders(catalog.models) : undefined}
+					itemKey={(provider) => provider}
+					searchTerms={(provider) => [provider, subscriptionLabel(`${provider}:`) ?? provider]}
+					isSelected={(provider) => provider === effectiveProvider}
+					onPick={(provider) => {
+						if (effectiveProvider && effectiveId) remembered.current[effectiveProvider] = effectiveId;
+						const model = modelForProvider(catalog?.models ?? [], provider, remembered.current[provider]);
+						if (model) pickModel(model);
+					}}
+					renderItem={(provider) => <span>{subscriptionLabel(`${provider}:`) ?? provider} ({providerModels(catalog?.models ?? [], provider).length} models)</span>}
+					searchTestid="provider-search" listTestid="provider-list"
+					optionTestid={(provider) => `provider-option-${provider.replace(/[^a-z0-9-]/gi, "_")}`}
+					placeholder="Search providers…" ariaLabel="Search providers"
+					loading="Loading providers…" empty="No providers available."
+				/>
+				{catalog?.models.length === 0 && <button type="button" onClick={() => { setOpen(null); settingsDialog.open("keys"); }} className="p-2 underline">Settings → Providers</button>}
+				{error && <div role="alert">{error}</div>}
+			</MenuShell>}
+			<Hint
+				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
+				action="open-model-picker"
+				side="bottom"
+			>
+				<ModelPickerPill
+					data-testid="stats-model"
+					onClick={() => openMenu("model")}
+					aria-expanded={open === "model"}
+				>{effectiveId ? prettyModel(effectiveId) : "—"}{catalog && effectiveId && !entry ? " (unavailable)" : ""}</ModelPickerPill>
+			</Hint>
+			<Hint
+				// "Thinking" + its real shortcut via the registry (owner interlude
+				// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
+				// rebind-live like every Hint suffix.
+				label="Thinking"
+				action="cycle-thinking"
+				side="bottom"
+			>
+				<ModelPickerPill
+					data-testid="stats-thinking"
+					onClick={() => {
+						if (entry === undefined) return;
+						openMenu("thinking");
+					}}
+					aria-expanded={open === "thinking"}
+				>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
+			</Hint>
+
+			{/* The shared dropdown body (extracted 2026-09-20): the agent
+			    settings' slot selects and the setup dialog use the exact same
+			    one. */}
+			{open === "model" && (
+				<MenuShell
+					anchorRef={containerRef}
+					testid="model-menu" onClose={() => { setOpen(null); return "closed"; }}
+					preferredSide="up"
+					menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl"
+				>
+					{error && <div className="mb-1.5 text-destructive">{error}</div>}
+					<ModelMenuList
+						models={catalog?.models}
+						providerFilter={entry?.provider ?? (effectiveId ? undefined : availableModelProviders(catalog?.models ?? [])[0])}
+						effectiveId={effectiveId}
+						effectiveProvider={effectiveProvider}
+						onPick={pickModel}
+						footer={
+							catalog && catalog.models.length === 0
+								? "No models — add a provider key in Providers"
+								: undefined
+						}
 					/>
-					{catalog?.models.length === 0 && <button type="button" onClick={() => { setOpen(null); settingsDialog.open("keys"); }} className="p-2 underline">Settings → Providers</button>}
-					{error && <div role="alert">{error}</div>}
-				</MenuShell>}
-				<Hint
-					label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
-					action="open-model-picker"
-					side="bottom"
-				>
-					<ModelPickerPill
-						data-testid="stats-model"
-						onClick={() => openMenu("model")}
-						aria-expanded={open === "model"}
-					>{effectiveId ? prettyModel(effectiveId) : "—"}{catalog && effectiveId && !entry ? " (unavailable)" : ""}</ModelPickerPill>
-				</Hint>
-				<Hint
-					// "Thinking" + its real shortcut via the registry (owner interlude
-					// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
-					// rebind-live like every Hint suffix.
-					label="Thinking"
-					action="cycle-thinking"
-					side="bottom"
-				>
-					<ModelPickerPill
-						data-testid="stats-thinking"
-						onClick={() => {
-							if (entry === undefined) return;
-							openMenu("thinking");
-						}}
-						aria-expanded={open === "thinking"}
-					>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
-				</Hint>
+				</MenuShell>
+			)}
 
-				{/* The shared dropdown body (extracted 2026-09-20): the agent
-				    settings' slot selects and the setup dialog use the exact same
-				    one. */}
-				{open === "model" && (
-					<MenuShell
-						anchorRef={containerRef}
-						testid="model-menu" onClose={() => { setOpen(null); return "closed"; }}
-						preferredSide="up"
-						menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl"
-					>
-						{error && <div className="mb-1.5 text-destructive">{error}</div>}
-						<ModelMenuList
-							models={catalog?.models}
-							providerFilter={entry?.provider ?? (effectiveId ? undefined : availableModelProviders(catalog?.models ?? [])[0])}
-							effectiveId={effectiveId}
-							effectiveProvider={effectiveProvider}
-							onPick={pickModel}
-							footer={
-								catalog && catalog.models.length === 0
-									? "No models — connect a provider in Settings → Providers"
-									: chatId
-										? "This session's model"
-										: "Strong tier — the default for new sessions"
-							}
-						/>
-					</MenuShell>
-				)}
-
-				{open === "thinking" && (
-					<MenuShell
-						anchorRef={containerRef}
-						testid="thinking-menu" onClose={() => { setOpen(null); return "closed"; }}
-						preferredSide="up"
-						menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
-					>
-						<ThinkingMenuList
-							levels={catalog ? levels : []}
-							effectiveLevel={effectiveLevel}
-							onPick={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
-							empty={catalog ? (effectiveId ? `${prettyModel(effectiveId)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
-							footer="Levels this model actually supports"
-						/>
-						{error && <div className="mt-1 text-destructive">{error}</div>}
-					</MenuShell>
-				)}
-			</div>
-			<AntigravityAccountSwitcher selectedModel={selectedModel} />
+			{open === "thinking" && (
+				<MenuShell
+					anchorRef={containerRef}
+					testid="thinking-menu" onClose={() => { setOpen(null); return "closed"; }}
+					preferredSide="up"
+					menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+				>
+					<ThinkingMenuList
+						levels={catalog ? levels : []}
+						effectiveLevel={effectiveLevel}
+						onPick={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
+						empty={catalog ? (effectiveId ? `${prettyModel(effectiveId)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
+					/>
+					{error && <div className="mt-1 text-destructive">{error}</div>}
+				</MenuShell>
+			)}
 		</div>
 	);
 }

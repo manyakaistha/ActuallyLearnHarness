@@ -8,6 +8,7 @@ import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInputShortcutScopeEligible, isInteractionScopeEligible } from "./plugin-input-focus";
+import { LearnerImageStrip, type LearnerImageClipboard } from "./learner-image-clipboard";
 
 /**
  * The chat composer — content row ONLY (the persistent rounded shell lives in
@@ -64,6 +65,7 @@ export function ChatSessionComposer({
 	pendingInput = false,
 	chatId,
 	slashCommands,
+	clipboard,
 }: {
 	busy: boolean;
 	value: string;
@@ -82,10 +84,11 @@ export function ChatSessionComposer({
 	pendingInput?: boolean;
 	chatId?: string;
 	slashCommands?: SlashBinding;
+	clipboard?: LearnerImageClipboard;
 }) {
 	const [draft, setDraft] = useState(value);
 	useLayoutEffect(() => { setDraft(value); }, [revision, value]);
-	const canSend = sendAllowed && (draft.trim().length > 0 || dictationActive || pendingInput);
+	const canSend = sendAllowed && (draft.trim().length > 0 || dictationActive || pendingInput || !!clipboard?.images.length);
 	const applyDraft = useCallback((next: string) => {
 		setDraft(next);
 		onChange(next);
@@ -107,6 +110,7 @@ export function ChatSessionComposer({
 			onNext={onNext}
 			slashCommands={slashCommands}
 			chatId={chatId}
+			clipboard={clipboard}
 		/>
 	);
 }
@@ -129,6 +133,7 @@ export function Composer({
 	chatId,
 	slashCommands,
 	onStageSessionFiles,
+	clipboard,
 }: {
 	busy: boolean;
 	value: string;
@@ -160,6 +165,8 @@ export function Composer({
 	chatId?: string;
 	slashCommands?: SlashBinding;
 	onStageSessionFiles?: (paths: readonly string[]) => void;
+	/** Only the in-session native composer opts into learner image paste. */
+	clipboard?: LearnerImageClipboard;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const suggestions = useSlashSuggestions(value, onChange, slashCommands);
@@ -179,18 +186,21 @@ export function Composer({
 	return (
 		<form
 			data-testid="composer"
-			className="flex items-end gap-1.5 p-1.5"
+			className="flex flex-col gap-1.5 p-1.5"
 			onSubmit={(e) => {
 				e.preventDefault();
 				act();
 			}}
 		>
 			<SlashCommandPopup suggestions={suggestions} anchorRef={editorRef} />
+			{clipboard && <LearnerImageStrip clipboard={clipboard} />}
+			<div className="flex items-end gap-1.5">
 			<PathInput
 				{...(slashCommands ? suggestions.inputProps : {})}
 				ref={editorRef}
 				value={value}
 				onValueChange={onChange}
+				onPasteImages={clipboard?.onPasteImages}
 				defaultDropTarget={defaultDropTarget}
 				fileInsertion={fileInsertion}
 				onKeyDown={(e) => {
@@ -259,6 +269,7 @@ export function Composer({
 						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
 					</button>
 				)}
+			</div>
 		</form>
 	);
 }

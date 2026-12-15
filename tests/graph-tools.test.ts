@@ -102,6 +102,9 @@ describe("prober graph tools — registration", () => {
 			"probe_done",
 			"read",
 			"research",
+			"wispr_import_notes",
+			"wispr_list_folders",
+			"wispr_search_notes",
 		]);
 	});
 });

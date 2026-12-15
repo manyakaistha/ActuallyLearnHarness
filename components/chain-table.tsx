@@ -66,7 +66,6 @@ import {
 	Trash2Icon,
 	ListTreeIcon,
 	SearchIcon,
-	XIcon,
 } from "lucide-react";
 import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, isPdfFilename, sourceFileLabel, studyPaperHref } from "@/src/core";
 import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
@@ -77,6 +76,8 @@ import { courseQueryParam, useCourses } from "./courses";
 import { TopBar } from "@/components/top-bar";
 import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
 import { MenuShell } from "./menu-shell";
+import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
+import { HostCloseButton } from "./host-close-button";
 import { DeleteSourceDialog } from "@/components/delete-source-dialog";
 import { LatexGlyph } from "@/components/latex-glyph";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -341,15 +342,7 @@ export function ChainTableBody({
 						className="lh-no-drag h-8 w-56 rounded-lg border bg-background pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
 					/>
 				</div>
-			<button
-					type="button"
-					data-testid="chain-table-close"
-					onClick={onClose}
-					aria-label="Close chains"
-					className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-card/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-				>
-					<XIcon className="size-4" />
-				</button>
+				<HostCloseButton data-testid="chain-table-close" aria-label="Close chains" title="Close chains" onClick={onClose} />
 			</TopBar>
 
 			{/* The list: NO per-row lines (owner ruling) — the ONLY horizontal
@@ -956,8 +949,8 @@ export function ChainTableOverlay({
 
 	const rootRef = useRef<HTMLDivElement>(null);
 	const inheritedOwner = useContext(InteractionLayerOwner);
-	const layer = useInteractionLayer({
-		kind: "view", enabled: open && keyboardActive && registerInteraction, rootRef,
+	const layer = usePageSurfaceLayer({
+		enabled: open && keyboardActive && registerInteraction, rootRef,
 		onClose: () => { onClose(); return "closed"; },
 	});
 
@@ -980,12 +973,8 @@ export function ChainTableOverlay({
 
 	return (
 		<InteractionLayerOwner.Provider value={registerInteraction && keyboardActive ? layer.id : inheritedOwner}>
-			<div
-				ref={rootRef}
-				data-testid="chain-table-overlay"
-				className="absolute inset-0 z-40 flex flex-col bg-background/80 backdrop-blur-sm"
-				style={registerInteraction ? { zIndex: 100 + layer.order } : undefined}
-			>
+			<PageSurfaceFrame ref={rootRef} data-testid="chain-table-overlay"
+				zIndex={registerInteraction ? layer.zIndex : undefined}>
 				{directoryFailure && <p role="alert" className="px-3 py-1 text-xs text-error">{directoryFailure}</p>}
 				<ChainTableBody
 					pickerChrome={pickerChrome}
@@ -1027,7 +1016,7 @@ export function ChainTableOverlay({
 					selectMode={selectMode}
 					onSelect={onClose}
 				/>
-			</div>
+			</PageSurfaceFrame>
 			{!selectMode && <DeleteSourceDialog open={deleteOpen}
 				sources={deletion?.sources ?? []}
 				folders={deletion?.folders ?? []}

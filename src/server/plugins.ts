@@ -11,6 +11,7 @@ import { createPluginTaskRecordStore, readPluginTaskRecord, recoverPluginTaskRec
 import corePluginIds from "../../core-plugins.json";
 import { assertGraphFormat } from "../store/graph-format.ts";
 import { createPluginLearningData } from "./plugin-learning.ts";
+import { sideChats } from "./side-chat.ts";
 import { createPluginInference } from "./plugin-inference.ts";
 import { createPluginBackgroundTool, recoverPluginBackgroundJob } from "./plugin-background-tools.ts";
 import { registerPluginWorkerActivity } from "./plugin-worker-activity.ts";
@@ -66,17 +67,21 @@ function runtime(): Runtime {
 	const coreData = { directory: core.dataDirectory, ids: core.ids };
 	const learning = createPluginLearningData({
 		directory: dataRoot, chatStore: stores.chatStore, graphStore: stores.graphStore,
-		isBusy: isTurnRunning, isCompacting: compactionInFlight,
+		isBusy: isTurnRunning, isCompacting: compactionInFlight, projectSideThreads: sideChats.projectThreads,
 		readMetadata(name) {
 			assertGraphFormat();
 			try { return JSON.parse(fs.readFileSync(name === "format.json" ? GRAPH_FORMAT_FILE : RENDER_SETTINGS_FILE, "utf8")); }
 			catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 		},
 	});
-	const installationErrors: Record<string, string> = Object.create(null);
 	const host = createPluginHost({
-		directory: currentPluginDir, core, appVersion: packageJson.version, installationErrors,
+		directory: currentPluginDir, core, appVersion: packageJson.version,
 		beginActivity() { assertDataStoreWritable(); return beginDataActivity(); },
+		// The host first restores any interrupted build swap, then sweeps
+		// task records (including disabled packages), then discovers code.
+		recoverTaskRecords: () => Object.fromEntries(Object.entries(recoverPluginTaskRecords(currentPluginDir, coreData)).map(([id, error]) => [id, `Task recovery failed: ${error}`])),
+		readCommunityCatalog: communityPluginCatalog.readFeed,
+		downloadCommunityUpdate: communityPluginCatalog.downloadUpdate,
 		// The process-global runtime owns one admission slot across all plugins
 		// and every separately compiled Next route module.
 		convertDocument: createPluginDocumentConverter().convert,
@@ -118,11 +123,7 @@ function runtime(): Runtime {
 			readTask: (pluginId, taskId, requestId) => readPluginTaskRecord(currentPluginDir, pluginId, taskId, requestId, coreData),
 			registerAbort: registerJobAbort, unregisterAbort: unregisterJobAbort,
 		}));
-		// Exclusive bootstrap sweep, including disabled packages whose services
-		// will not construct. Read-only job recovery never activates plugin code.
-		for (const [id, error] of Object.entries(recoverPluginTaskRecords(currentPluginDir, coreData))) {
-			installationErrors[id] = `Task recovery failed: ${error}`;
-		}
+		// List and Off stay available during asynchronous saved community activation.
 		await host.initialize({ backgroundCommunity: true });
 	}).finally(endBootstrap);
 	global.__lhPlugins = { host, ready, dataRoot };
