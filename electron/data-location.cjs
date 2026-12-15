@@ -48,9 +48,9 @@ function assertOrdinary(stat, file) {
 
 function validateTree(root, disk = fs, { readOnly = false } = {}) {
 	const visit = file => {
-		const stat = disk.lstatSync(file);
+		const stat = disk.lstatSync(/* turbopackIgnore: true */ file);
 		assertOrdinary(stat, file);
-		if (stat.isDirectory()) for (const name of disk.readdirSync(file)) visit(path.join(file, name));
+		if (stat.isDirectory()) for (const name of disk.readdirSync(/* turbopackIgnore: true */ file)) visit(path.join(/* turbopackIgnore: true */ file, name));
 	};
 	const stat = disk.lstatSync(root);
 	assertOrdinary(stat, root);

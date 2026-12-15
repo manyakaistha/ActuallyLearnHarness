@@ -524,10 +524,10 @@ function buildLhThemePython(opts: {
 		...(opts.palette.fontMono ? { fontMono: opts.palette.fontMono } : {}),
 	});
 
-	const outputSvg = JSON.stringify(path.join(opts.tmpDir, "output.svg"));
-	const outputPng = JSON.stringify(path.join(opts.tmpDir, "output.png"));
-	const outputVideo = JSON.stringify(path.join(opts.tmpDir, "output.mp4"));
-	const outputGif = JSON.stringify(path.join(opts.tmpDir, "output.gif"));
+	const outputSvg = JSON.stringify(path.join(/* turbopackIgnore: true */ opts.tmpDir, "output.svg"));
+	const outputPng = JSON.stringify(path.join(/* turbopackIgnore: true */ opts.tmpDir, "output.png"));
+	const outputVideo = JSON.stringify(path.join(/* turbopackIgnore: true */ opts.tmpDir, "output.mp4"));
+	const outputGif = JSON.stringify(path.join(/* turbopackIgnore: true */ opts.tmpDir, "output.gif"));
 	const ffmpegLit = JSON.stringify(opts.ffmpegPath ?? "");
 
 	return `import json
@@ -953,7 +953,7 @@ async function extractGifPosterAndKeyframes(opts: {
 	posterPng: Buffer | null;
 	keyframes: PythonVisualKeyframe[];
 }> {
-	const helperPath = path.join(opts.tmpDir, "lh_gif_extract.py");
+	const helperPath = path.join(/* turbopackIgnore: true */ opts.tmpDir, "lh_gif_extract.py");
 	const helperCode = `import json
 import os
 import sys
@@ -1135,16 +1135,16 @@ export async function runPythonVisualScript(input: RunPythonVisualScriptInput): 
 
 	let tmpDir: string | undefined;
 	try {
-		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "lh-py-visual-"));
-		const mplConfigDir = path.join(tmpDir, "mplconfig");
-		await fs.mkdir(mplConfigDir, { recursive: true });
+		tmpDir = await fs.mkdtemp(path.join(/* turbopackIgnore: true */ os.tmpdir(), "lh-py-visual-"));
+		const mplConfigDir = path.join(/* turbopackIgnore: true */ tmpDir, "mplconfig");
+		await fs.mkdir(/* turbopackIgnore: true */ mplConfigDir, { recursive: true });
 
 		const themeCode = buildLhThemePython({
 			tmpDir,
 			palette,
 			ffmpegPath: caps.ffmpegPath,
 		});
-		await fs.writeFile(path.join(tmpDir, "lh_theme.py"), themeCode, "utf8");
+		await fs.writeFile(path.join(/* turbopackIgnore: true */ tmpDir, "lh_theme.py"), themeCode, "utf8");
 
 		const extraPathDirs = [
 			caps.pythonPath ? path.dirname(caps.pythonPath) : null,
@@ -1164,12 +1164,12 @@ export async function runPythonVisualScript(input: RunPythonVisualScriptInput): 
 		);
 
 		if (engine === "matplotlib_svg") {
-			await fs.writeFile(path.join(tmpDir, "script.py"), code, "utf8");
-			await fs.writeFile(path.join(tmpDir, "lh_runner.py"), buildRunnerPython("matplotlib_svg"), "utf8");
+			await fs.writeFile(path.join(/* turbopackIgnore: true */ tmpDir, "script.py"), code, "utf8");
+			await fs.writeFile(path.join(/* turbopackIgnore: true */ tmpDir, "lh_runner.py"), buildRunnerPython("matplotlib_svg"), "utf8");
 
 			const outcome = await runIsolatedProcess({
 				command: caps.pythonPath,
-				args: [path.join(tmpDir, "lh_runner.py")],
+				args: [path.join(/* turbopackIgnore: true */ tmpDir, "lh_runner.py")],
 				cwd: tmpDir,
 				env,
 				timeoutMs,
@@ -1231,12 +1231,12 @@ export async function runPythonVisualScript(input: RunPythonVisualScriptInput): 
 		let mediaPath: string | null = null;
 
 		if (engine === "matplotlib_animation") {
-			await fs.writeFile(path.join(tmpDir, "script.py"), code, "utf8");
-			await fs.writeFile(path.join(tmpDir, "lh_runner.py"), buildRunnerPython("matplotlib_animation"), "utf8");
+			await fs.writeFile(path.join(/* turbopackIgnore: true */ tmpDir, "script.py"), code, "utf8");
+			await fs.writeFile(path.join(/* turbopackIgnore: true */ tmpDir, "lh_runner.py"), buildRunnerPython("matplotlib_animation"), "utf8");
 
 			outcome = await runIsolatedProcess({
 				command: caps.pythonPath,
-				args: [path.join(tmpDir, "lh_runner.py")],
+				args: [path.join(/* turbopackIgnore: true */ tmpDir, "lh_runner.py")],
 				cwd: tmpDir,
 				env,
 				timeoutMs,
@@ -1256,10 +1256,10 @@ export async function runPythonVisualScript(input: RunPythonVisualScriptInput): 
 
 			mediaPath = await findFirstMatchingFile(tmpDir, [".mp4", ".webm", ".gif"]);
 		} else {
-			const scenePath = path.join(tmpDir, "scene.py");
-			const mediaDir = path.join(tmpDir, "media");
-			await fs.writeFile(scenePath, code, "utf8");
-			await fs.mkdir(mediaDir, { recursive: true });
+			const scenePath = path.join(/* turbopackIgnore: true */ tmpDir, "scene.py");
+			const mediaDir = path.join(/* turbopackIgnore: true */ tmpDir, "media");
+			await fs.writeFile(/* turbopackIgnore: true */ scenePath, code, "utf8");
+			await fs.mkdir(/* turbopackIgnore: true */ mediaDir, { recursive: true });
 
 			const command = caps.manimPath ?? caps.pythonPath;
 			const args = caps.manimPath
