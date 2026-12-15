@@ -68,6 +68,7 @@ const PRODUCT_NAME = (() => {
 // "LearnHarness-dev".
 app.setName(PRODUCT_NAME);
 const { inspectDataLocation, resolveStartupDataLocation } = require("./data-location.cjs");
+const { createMacOsAdhocUpdater, isAdhocSignedMacApp, resolveMacAppBundlePath } = require("./macos-adhoc-updater.cjs");
 const { seedLegacyProfile } = require("./legacy-profile-seed.cjs");
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DEFAULT_DATA_DIR = () => path.join(app.getPath("userData"), "data");
@@ -561,6 +562,7 @@ function checkForUpdates({ manual = false } = {}) {
 
 function installUpdateNow() {
 	// Kill the server BEFORE the quit-and-install (see block comment).
+	syncQuitFinished = true;
 	try {
 		killServer();
 	} catch {
@@ -575,12 +577,31 @@ function setupAutoUpdater() {
 		reportUpdateStatus("disabled");
 		return;
 	}
-	try {
-		autoUpdater = require("electron-updater").autoUpdater;
-	} catch (err) {
-		log(`auto-update: electron-updater unavailable (${err?.message ?? err}) — updates disabled`);
-		reportUpdateStatus("disabled");
-		return;
+	const macBundlePath = process.platform === "darwin" ? resolveMacAppBundlePath(process.execPath) : null;
+	if (process.platform === "darwin" && macBundlePath && isAdhocSignedMacApp(macBundlePath)) {
+		try {
+			autoUpdater = createMacOsAdhocUpdater({
+				currentVersion: app.getVersion(),
+				bundlePath: macBundlePath,
+				userDataDir: app.getPath("userData"),
+				resourcesPath: process.resourcesPath,
+				logFile: path.join(app.getPath("userData"), "logs", "main.log"),
+				quitApp: () => app.quit(),
+			});
+			log(`auto-update: macOS ad-hoc updater active (${macBundlePath})`);
+		} catch (err) {
+			log(`auto-update: macOS ad-hoc updater unavailable (${err?.message ?? err}) — updates disabled`);
+			reportUpdateStatus("disabled");
+			return;
+		}
+	} else {
+		try {
+			autoUpdater = require("electron-updater").autoUpdater;
+		} catch (err) {
+			log(`auto-update: electron-updater unavailable (${err?.message ?? err}) — updates disabled`);
+			reportUpdateStatus("disabled");
+			return;
+		}
 	}
 	const feed = process.env.LH_UPDATE_FEED;
 	if (feed) {
@@ -730,6 +751,13 @@ async function main() {
 		void flushDataSync(syncServerUrl, desktopAPISecret)
 			.catch(error => log(`quit sync: ${error.message}`))
 			.finally(() => { syncQuitFinished = true; killServer(); app.quit(); });
+	});
+	app.on("will-quit", () => {
+		try {
+			autoUpdater?.installOnQuitIfPending?.();
+		} catch (err) {
+			log(`auto-update: install-on-quit failed (${err?.message ?? err})`);
+		}
 	});
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);

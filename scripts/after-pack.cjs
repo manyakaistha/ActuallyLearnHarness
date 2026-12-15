@@ -24,4 +24,22 @@ module.exports = async function afterPack(context) {
 	const source = path.join(context.packager.info.projectDir, "build", "icon.icns");
 	fs.copyFileSync(source, target);
 	console.log(`[after-pack] pre-Tahoe fallback icns (full-res) → ${target}`);
+
+	// Local LearnHarness Red builds run with --publish never, which makes
+	// electron-builder skip app-update.yml. When LH_EMBED_APP_UPDATE_YML=1,
+	// write it here (before signing, zipping, and DMG creation) so both the
+	// DMG and updater ZIP embed the exact GitHub Releases feed config.
+	if (process.env.LH_EMBED_APP_UPDATE_YML === "1") {
+		const updateYmlPath = path.join(appBundle, "Contents", "Resources", "app-update.yml");
+		if (!fs.existsSync(updateYmlPath)) {
+			const publish = context.packager.config?.publish;
+			const first = Array.isArray(publish) ? publish[0] : publish;
+			if (first && first.provider === "github" && first.owner && first.repo) {
+				const pkgName = context.packager.appInfo.name || "learnharness";
+				const content = `provider: github\nowner: ${first.owner}\nrepo: ${first.repo}\nupdaterCacheDirName: ${pkgName}-updater\n`;
+				fs.writeFileSync(updateYmlPath, content, "utf8");
+				console.log(`[after-pack] embedded GitHub update feed → ${updateYmlPath}`);
+			}
+		}
+	}
 };

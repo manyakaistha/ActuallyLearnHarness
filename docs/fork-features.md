@@ -82,6 +82,13 @@ Study a research paper so you understand what was done and why it works. Start o
 
 Details: [research mode reference](research-mode.md). See the [research paper mode design](fork-plan/research-mode.md).
 
+## Auto-updates for LearnHarness Red (macOS)
+
+Local ad-hoc signed builds of **LearnHarness Red** support full in-app auto-updates via `electron/macos-adhoc-updater.cjs` against published GitHub Releases on `manyakaistha/ActuallyLearnHarness`:
+
+- **In-app UX:** Checks on startup and every 24 hours (when **Settings → General → Automatic updates** is on), or manually via **LearnHarness Red → Check for Updates…** / **Settings → General → Check for updates**. Downloads the new macOS ZIP, verifies its SHA-512 digest and bundle identifier/version, shows the **LearnHarness Red X.Y.Z is ready — Restart** banner, and atomically swaps `/Applications/LearnHarness Red.app` on **Restart** or **Quit**.
+- **Building & publishing updates:** Run `npm run desktop:dist:red` to build locally, or `npm run desktop:release:red` to build and publish the GitHub Release (`latest-mac.yml`, `.zip`, `.dmg`) so all installed Macs receive the update automatically.
+
 ## Pre-existing fork features
 
 - **Courses:** Group sessions and attached/uploaded folders into courses with live transitive **Includes**, inherited graph views, and course-scoped file and graph tools. See [courses](courses.md).
