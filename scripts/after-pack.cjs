@@ -16,6 +16,7 @@
 // build/icon.ico / build/icon.png).
 const fs = require("node:fs");
 const path = require("node:path");
+const { execFileSync } = require("node:child_process");
 
 module.exports = async function afterPack(context) {
 	if (context.electronPlatformName !== "darwin") return;
@@ -41,5 +42,14 @@ module.exports = async function afterPack(context) {
 				console.log(`[after-pack] embedded GitHub update feed → ${updateYmlPath}`);
 			}
 		}
+	}
+
+	// When building locally without a Developer ID cert (LH_ADHOC_SIGN=1),
+	// apply a clean deep ad-hoc signature binding CFBundleIdentifier so macOS
+	// TCC permissions and Gatekeeper see com.manyakaistha.learnharness.red
+	// rather than Electron's linker-signed placeholder.
+	if (process.env.LH_ADHOC_SIGN === "1") {
+		execFileSync("codesign", ["--force", "--deep", "--sign", "-", appBundle], { stdio: "inherit" });
+		console.log(`[after-pack] ad-hoc signed bundle → ${appBundle}`);
 	}
 };

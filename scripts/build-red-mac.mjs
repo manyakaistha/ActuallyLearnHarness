@@ -67,6 +67,7 @@ run(
 	{
 		CSC_IDENTITY_AUTO_DISCOVERY: "false",
 		LH_EMBED_APP_UPDATE_YML: "1",
+		LH_ADHOC_SIGN: "1",
 		...(hasXcode ? { DEVELOPER_DIR: developerDir } : {}),
 	},
 );
